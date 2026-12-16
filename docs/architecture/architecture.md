@@ -679,6 +679,10 @@ reflow. **Minimising element count is the single biggest rendering lever.**
   inside it during a flight, where its text would be laid out again, but hidden
   (`data-map-pictured`) and shown as a copy in `#mapHeld`, above the map. Take off the page what
   is no longer seen: an unseen CSS animation still has the browser make 60 frames a second.
+- **A pan changes the page as seldom as it can.** Each change under `#viewbox` has the browser
+  draw much of that layer again, whatever its size. So the per-view layers
+  (`renderers/viewport/`) reach further ahead of a pan, along its way, and go back to their
+  margin when it lands. Prefer one larger change to several small ones during a gesture.
 
 ## Controllers (listeners & cleanup)
 

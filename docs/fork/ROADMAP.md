@@ -26,7 +26,7 @@
 | 7.1 — Correzioni dalla prova d'uso | ✅ | Disegnare le nazioni e cambiare vista. Vedi sotto |
 | 8 — Generatori come assistenti | ❌ scartato | Decisione dell'utente: è uno strumento per disegnare, la generazione non serve |
 | 9 — Rifinitura | in corso | Priorità: workflow fluido e nessun bug invalidante. Vedi sotto |
-| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 avviata: motore a tasselli, con mare, terre, altimetria, costa, confini e rilievo, e zoom fluido, che durante il gesto scala la mappa già disegnata senza ricalcolare i livelli della pagina. Vedi sotto |
+| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 avviata: motore a tasselli, con mare, terre, altimetria, costa, confini e rilievo, e zoom fluido, che durante il gesto scala la mappa già disegnata senza ricalcolare i livelli della pagina; lo spostamento prepara in anticipo ciò che sta per entrare nella vista. Vedi sotto |
 
 Lingua dell'interfaccia: **inglese**. Moduli nascosti: economia (beni, mercati, produzione, commercio), militare, journeys.
 
@@ -886,7 +886,8 @@ Rotella continua per 2 secondi, da scala 1 a 10 e ritorno, più 1,5 secondi dopo
 - Lo zoom fluido mostra circa 3 volte i fotogrammi dello zoom Sharp, con un terzo del lavoro in avanti e due terzi
   indietro.
 - Nello spostamento il vantaggio dello zoom fluido è piccolo sulla politica e netto sulla fisica. Le misure dello
-  spostamento oscillano molto da una prova all'altra (da 25 a 39 fotogrammi sulla stessa mappa).
+  spostamento oscillano molto da una prova all'altra (da 25 a 39 fotogrammi sulla stessa mappa). Sono di prima
+  dell'anticipo: vedi "spostamento con anticipo".
 
 Un ridisegno completo della vista fisica, CPU di rasterizzazione per fotogramma:
 
@@ -968,10 +969,56 @@ riportata a tutto schermo: nessun errore, nessuna copia rimasta. Test nuovi in `
 
 **Limiti noti.**
 - **Lo spostamento resta il gesto debole.** Sulla vista politica il thread principale spende 25–60 ms per
-  fotogramma ad aggiornare icone, etichette, strade e fiumi che entrano nella vista.
+  fotogramma ad aggiornare icone, etichette, strade e fiumi che entrano nella vista: vedi "spostamento con
+  anticipo", qui sotto.
 - **Il bagliore del pulsante delle opzioni** tiene la pagina a 60 fotogrammi leggeri al secondo finché il pannello
   non viene aperto una volta.
 - **Durante il volo la scala grafica e la legenda non rispondono al puntatore.** Tornano a farlo all'atterraggio.
+
+### Cosa fa lo Step 10, Fase 2: spostamento con anticipo
+
+**Il problema.** Icone, etichette, strade e fiumi stanno nella pagina solo per la vista, con 80 pixel di margine.
+Durante uno spostamento la vista arrivava al bordo di quel margine ogni 40 pixel circa, e ogni volta gli elementi
+venivano aggiornati. L'aggiornamento in sé costa 5–13 ms. Il costo vero viene subito dopo: tocca il livello grande
+della mappa, il browser ne ridisegna buona parte, e il thread principale resta fermo 200–300 ms ad aspettarlo. Su
+600 pixel di spostamento a scala 4 gli aggiornamenti erano 12.
+
+**Rimedio** (`viewport-renderer.ts`). Mentre la mappa si sposta il margine si allunga di 480 pixel nel verso del
+movimento, e solo in quello: dietro resta a 80, di lato cresce quanto il movimento è obliquo. Finito il gesto
+torna a 80 pixel tutto intorno. Il costo di un aggiornamento cresce poco con quanti elementi cambia, quindi
+conviene farne pochi: sugli stessi 600 pixel ora sono 2. Vale con lo zoom fluido e con quello nitido, e solo se
+il ridisegno della vista è continuo.
+
+**Misure** (50k celle, 1440×900, 600 pixel a scala 4 in 60 passi, zoom fluido, rasterizzazione software):
+
+| | Senza anticipo | Con l'anticipo |
+|---|---|---|
+| Politica: fotogrammi mostrati | 32 | 58 |
+| Politica: rasterizzazione in tutto | 4,9 s | 1,5–2,0 s |
+| Politica: thread principale in tutto | 1,5 s | 0,4–0,6 s |
+| Politica: intervallo tra fotogrammi, 9 su 10 entro | 256 ms | 36–37 ms |
+| Politica: intervallo più lungo | 308 ms | 269–289 ms |
+| Fisica: fotogrammi mostrati | 54 | 63 |
+| Fisica: rasterizzazione in tutto | 3,2 s | 1,4 s |
+| Fisica: intervallo tra fotogrammi, 9 su 10 entro | 108 ms | 37 ms |
+| Fisica: intervallo più lungo | 191 ms | 234 ms |
+
+- La sonda manda un passo ogni 33 ms: 60 fotogrammi circa sono il suo tetto.
+- Con lo zoom nitido lo stesso gesto mostra 23 fotogrammi sulla politica e 32 sulla fisica, con 4,8 e 5,1 s di
+  rasterizzazione: lì ogni passo ridisegna comunque tutta la mappa.
+- Varianti scartate. Margine più largo tutto intorno (512 pixel): stessi fotogrammi, ma più elementi nella pagina
+  e ricalcolo dei livelli da 0,5–0,7 s per gesto. Anticipo che cresce con la distanza percorsa: più aggiornamenti
+  e stesse pause.
+
+**Verifiche.** Durante uno spostamento obliquo di 200 pixel le etichette nella pagina passano da 75 a 165, e
+tornano a 71 all'atterraggio; i tasselli non aumentano durante il gesto. Cambio di verso a metà gesto, zoom
+nitido, tasti freccia: margini giusti, nessun errore. Test nuovi in `viewport-renderer.test.ts`.
+
+**Limiti noti.**
+- **Restano due pause per gesto, da 230 a 290 ms.** L'anticipo ne riduce il numero, non la durata. Circa metà
+  di ogni pausa viene dai fiumi che entrano nella vista (forme lunghe, che fanno ridisegnare un'area grande),
+  poco dalle strade, nulla dalle etichette. Il rimedio è portare fiumi e strade ai tasselli.
+- **Un cambio di verso brusco** trova preparato solo il margine di 80 pixel da quel lato, come prima.
 
 ### Misure dopo lo Step 1
 

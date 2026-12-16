@@ -68,6 +68,7 @@ export class ViewportRenderer {
   private frameId: number | null = null;
   private pending: ViewportRenderContext | null = null;
   private materializedBounds: ViewportBounds | null = null;
+  private materializedCenter: { scale: number; x: number; y: number } | null = null;
 
   constructor(
     private readonly options: {
@@ -80,6 +81,7 @@ export class ViewportRenderer {
       };
       overscanPixels: number;
       guardPixels: number;
+      leadPixels: number;
       zoomInRatio: number;
     }
   ) {}
@@ -99,15 +101,39 @@ export class ViewportRenderer {
   schedule(): void {
     if (!this.shouldReconcile()) return;
     const context = this.getLiveContext();
-    this.materializedBounds = context.bounds;
+    this.lead(context.bounds);
+    this.materialize(context.bounds);
     this.scheduleContext(context);
   }
 
   renderNow(): void {
     const context = this.getLiveContext();
-    this.materializedBounds = context.bounds;
+    this.materialize(context.bounds);
     this.cancelScheduledRender();
     this.renderLayers(context);
+  }
+
+  private materialize(bounds: ViewportBounds): void {
+    const view = this.getBounds(0);
+    this.materializedBounds = bounds;
+    this.materializedCenter = { scale: view.scale, x: (view.x0 + view.x1) / 2, y: (view.y0 + view.y1) / 2 };
+  }
+
+  // a pan likely goes on its way: the bounds reach ahead of it, as each reconcile has the browser draw much of the
+  // map again, however little it changes
+  private lead(bounds: ViewportBounds): void {
+    const last = this.materializedCenter;
+    if (!last || last.scale !== bounds.scale) return;
+    const view = this.getBounds(0);
+    const [dx, dy] = [(view.x0 + view.x1) / 2 - last.x, (view.y0 + view.y1) / 2 - last.y];
+    const moved = Math.max(Math.abs(dx), Math.abs(dy));
+    if (!moved) return;
+
+    const [ahead, below] = [dx, dy].map(way => ((way / moved) * this.options.leadPixels) / bounds.scale);
+    if (ahead > 0) bounds.x1 += ahead;
+    else bounds.x0 += ahead;
+    if (below > 0) bounds.y1 += below;
+    else bounds.y0 += below;
   }
 
   renderTo(root: ParentNode): void {
@@ -184,11 +210,13 @@ export class ViewportRenderer {
 
 const OVERSCAN_PIXELS = 80;
 const GUARD_PIXELS = OVERSCAN_PIXELS / 2;
+const LEAD_PIXELS = 480;
 const ZOOM_IN_RATIO = 1.2;
 
 export const ViewportLayers = new ViewportRenderer({
   getViewport: () => viewport,
   overscanPixels: OVERSCAN_PIXELS,
   guardPixels: GUARD_PIXELS,
+  leadPixels: LEAD_PIXELS,
   zoomInRatio: ZOOM_IN_RATIO
 });
