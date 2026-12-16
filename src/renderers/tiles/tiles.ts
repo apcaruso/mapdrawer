@@ -1,0 +1,573 @@
+// The tile engine. A layer handed to it is shown as images of the map, painted by workers: zooming and panning then
+// move images around, and an edit repaints the tiles it reaches. Each zoom level has its own tiles, twice as fine as
+// the one below; the whole map is kept at the base level, which shows wherever finer tiles are not painted yet
+import type { LayerId } from "@/components/layers";
+import { Styles } from "@/generators/styles";
+import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
+import { type Box, getBox, getChangedBox, intersects, pad, shift, union } from "./path-geometry";
+import {
+  GUTTER,
+  getDensity,
+  getLevel,
+  getSpan,
+  getTileBox,
+  getTileKey,
+  getTiles,
+  isPainting,
+  type MapSize,
+  type Tile
+} from "./tile-grid";
+import type { FillOp, PaintOp } from "./tile-painter";
+import type { TileMessage, TileReply } from "./tile-worker";
+
+export interface SurfaceParams {
+  group: Element; // the layer group the tiles are shown in
+  shapes: Iterable<readonly [id: string, d: string]>; // the outlines the fills name
+  ops: PaintOp[];
+  masked?: boolean; // the tiles carry the mask of the group, which is taken off it meanwhile
+  drawShapes: (group: Element) => void; // the same picture as SVG shapes, for a file
+}
+
+/** What a layer shows as tiles under its current style, or null when it has to be drawn as shapes */
+type Describe = () => SurfaceParams | null;
+
+interface TileState extends Tile {
+  key: string;
+  box: Box;
+  wanted: number; // the surface version the tile has to show
+  shown: number; // the one it shows, -1 before its first paint
+  pending: number; // the one being painted or loaded, -1 for none
+  image: SVGImageElement | null; // none when nothing of the surface is there
+  url: string;
+  ready: { image: SVGImageElement | null; url: string; version: number } | null; // painted and loaded, not yet shown
+}
+
+interface FlatOp {
+  key: string;
+  shape?: string;
+  dx: number;
+  dy: number;
+}
+
+interface Surface {
+  id: string;
+  layer: LayerId;
+  describe: Describe;
+  params: SurfaceParams;
+  ops: FlatOp[];
+  size: string; // of the map the tiles were painted for
+  version: number;
+  level: number; // the level shown on top
+  tiles: Map<string, TileState>;
+  container: SVGGElement;
+  clip: SVGPathElement; // hides the other levels where the top one is painted
+  levels: Map<number, SVGGElement>;
+}
+
+interface Job {
+  id: number;
+  surface: Surface;
+  tile: TileState;
+  version: number;
+}
+
+interface PoolWorker {
+  worker: Worker;
+  job: Job | null;
+}
+
+/** the layers shown as tiles: drawn again when tiles are turned on or off */
+export const TILED_LAYERS: LayerId[] = ["ocean", "landmass", "heightmap"];
+
+const BASE_LEVEL = 0;
+const SCALE_SETTLE_MS = 80; // a zoom in flight crosses levels faster than their tiles can be painted:
+const FLIGHT_REFRESH_MS = 400; // it is followed now and then, and for good once it holds still
+const SWAP_INTERVAL_MS = 150; // tiles are shown in batches: each batch repaints the map once
+const EVERYWHERE = "everywhere";
+type Change = Box | typeof EVERYWHERE | null;
+
+const shapes = new Map<string, { d: string; bounds?: { box: Box | null | undefined } }>();
+const surfaces = new Map<string, Surface>();
+const declined = new Map<string, { layer: LayerId; describe: Describe }>(); // drawn as shapes for their style alone
+let pool: PoolWorker[] | null = null;
+let jobs = 0;
+let viewLevel = -1; // the level the view asks for
+let viewScale = -1;
+let isStill = false; // the scale of the view has stopped moving
+let followedAt = 0; // when the tiles last took up the view
+let settleTimer = 0;
+let settleFrame = 0;
+let swapTimer = 0;
+let lastSwap = 0;
+let loading = 0; // images on their way in
+let broken = false; // the workers failed: every layer is drawn as shapes from then on
+let drawnOn: boolean | null = null; // whether tiles were on at the last draw
+
+const isSupported = (): boolean =>
+  typeof Worker === "function" && typeof OffscreenCanvas === "function" && typeof Path2D === "function";
+
+/** Whether layers are shown as tiles: off in the heightmap editor, which works on the shapes */
+function isOn(): boolean {
+  return !broken && isSupported() && options.app.performance.tiles && customization !== 1;
+}
+
+/** Show a layer as tiles. False when it cannot be: the caller then draws it as shapes */
+function show(id: string, layer: LayerId, describe: Describe): boolean {
+  drawnOn = isOn();
+  const params = drawnOn ? describe() : null;
+  if (!params) {
+    hide(id);
+    if (drawnOn) declined.set(id, { layer, describe });
+    return false;
+  }
+  declined.delete(id);
+  Styles.onWrite(restyle); // the colours of a layer are painted into its tiles
+
+  let surface = surfaces.get(id);
+  if (surface && (surface.params.group !== params.group || !surface.container.isConnected)) {
+    hide(id); // the layer was emptied or rebuilt from outside: nothing of it is kept
+    surface = undefined;
+  }
+
+  const sent: [string, string | null][] = [];
+  for (const [key, d] of params.shapes) {
+    if (shapes.get(key)?.d !== d) sent.push([key, d]);
+    setShapeData(key, d);
+  }
+
+  const ops = flatten(params.ops);
+  const opsChange = surface ? getOpsChange(surface.ops, ops) : EVERYWHERE;
+  if (surface) {
+    invalidate(surface, opsChange);
+    Object.assign(surface, { layer, describe, params, ops });
+  } else {
+    surface = createSurface(id, layer, describe, params, ops);
+    surfaces.set(id, surface);
+  }
+
+  sent.push(...dropUnusedShapes());
+  if (sent.length) broadcast({ type: "shapes", shapes: sent });
+  if (opsChange) broadcast({ type: "surface", id, ops: params.ops });
+  params.group.setAttribute("data-tiles", params.masked ? "masked" : "shown");
+  update();
+  return true;
+}
+
+/** Stop showing a layer as tiles */
+function hide(id: string): void {
+  declined.delete(id);
+  const surface = surfaces.get(id);
+  if (!surface) return;
+  for (const tile of [...surface.tiles.values()]) discard(surface, tile);
+  surface.container.remove();
+  surface.params.group.removeAttribute("data-tiles");
+  surfaces.delete(id);
+  broadcast({ type: "surface", id, ops: null });
+  const dropped = dropUnusedShapes();
+  if (dropped.length) broadcast({ type: "shapes", shapes: dropped });
+}
+
+/** A shape changed on its own: the tiles of every layer that fills it follow */
+function setShape(key: string, d: string): void {
+  if (!shapes.has(key) || shapes.get(key)!.d === d) return;
+  setShapeData(key, d);
+  broadcast({ type: "shapes", shapes: [[key, d]] });
+  update();
+}
+
+function setShapeData(key: string, d: string): void {
+  const known = shapes.get(key);
+  if (known?.d === d) return;
+  if (known) {
+    const change = getChangedBox(known.d, d);
+    for (const surface of surfaces.values()) {
+      for (const op of surface.ops) {
+        if (op.shape === key)
+          invalidate(surface, change === undefined ? EVERYWHERE : change && shift(change, op.dx, op.dy));
+      }
+    }
+  }
+  shapes.set(key, { d });
+}
+
+/** The style of the layers changed: a layer that paints its colours into the tiles repaints, or goes back to shapes */
+function restyle(): void {
+  for (const { id, layer, describe } of [...surfaces.values()]) {
+    if (surfaces.get(id)?.describe !== describe) continue; // drawn again meanwhile
+    if (!show(id, layer, describe)) Layers.draw(layer);
+  }
+  for (const [id, { layer, describe }] of [...declined]) {
+    if (declined.get(id)?.describe === describe && describe()) Layers.draw(layer); // its style allows tiles again
+  }
+}
+
+/** Whether the layers were last drawn with tiles the other way round: they have to be drawn again */
+const isStale = (): boolean => drawnOn !== null && drawnOn !== isOn();
+
+/** Take the tiles out of a copy of the map: they are images of this session, of no use in a file */
+function strip(root: ParentNode): void {
+  for (const container of root.querySelectorAll(".tiles")) container.remove();
+  for (const group of root.querySelectorAll("[data-tiles]")) group.removeAttribute("data-tiles");
+}
+
+/** In a copy of the map, draw as shapes what the map shows as tiles */
+function drawShapesIn(root: ParentNode): void {
+  strip(root);
+  for (const { params } of surfaces.values()) {
+    const group = root.querySelector(`#${CSS.escape(params.group.id)}`);
+    if (group) params.drawShapes(group);
+  }
+}
+
+/** Whether every tile in view shows the layers as they are now */
+function isSettled(): boolean {
+  return [...surfaces.values()].every(
+    surface =>
+      surface.level === viewLevel &&
+      [...surface.tiles.values()].every(tile => tile.shown === tile.wanted || !isWanted(surface, tile))
+  );
+}
+
+const isWanted = (surface: Surface, tile: Tile): boolean => tile.level === BASE_LEVEL || tile.level === surface.level;
+
+function flatten(ops: PaintOp[]): FlatOp[] {
+  const toFlat = (op: FillOp, prefix: string): FlatOp => ({
+    key: prefix + JSON.stringify(op),
+    shape: op.shape,
+    dx: op.dx ?? 0,
+    dy: op.dy ?? 0
+  });
+  return ops.flatMap(op =>
+    "mask" in op ? [{ key: "mask", dx: 0, dy: 0 }, ...op.mask.map(part => toFlat(part, "mask "))] : [toFlat(op, "")]
+  );
+}
+
+function getShapeBox(key: string): Box | null | undefined {
+  const shape = shapes.get(key);
+  if (!shape) return null;
+  shape.bounds ??= { box: getBox(shape.d) };
+  return shape.bounds.box;
+}
+
+/** where a surface changes when its fills do: the shapes of the fills that came or went, the ones kept aside */
+function getOpsChange(before: FlatOp[], after: FlatOp[]): Change {
+  if (before.length === after.length && before.every((op, index) => op.key === after[index].key)) return null;
+  const old = new Set(before.map(op => op.key));
+  const now = new Set(after.map(op => op.key));
+  if (old.size !== before.length || now.size !== after.length) return EVERYWHERE;
+
+  const stayed = before.filter(op => now.has(op.key));
+  const kept = after.filter(op => old.has(op.key));
+  if (stayed.some((op, index) => op.key !== kept[index].key)) return EVERYWHERE; // painted in another order
+
+  let change: Box | null = null;
+  for (const op of [...before.filter(op => !now.has(op.key)), ...after.filter(op => !old.has(op.key))]) {
+    const box = op.shape === undefined ? undefined : getShapeBox(op.shape);
+    if (box === undefined) return EVERYWHERE;
+    change = union(change, box && shift(box, op.dx, op.dy));
+  }
+  return change;
+}
+
+function invalidate(surface: Surface, change: Change): void {
+  if (!change) return;
+  surface.version++;
+  for (const tile of [...surface.tiles.values()]) {
+    if (change !== EVERYWHERE && !isPainting(tile, change)) continue;
+    if (isWanted(surface, tile)) tile.wanted = surface.version;
+    else discard(surface, tile); // left from another zoom: the base level shows there instead
+  }
+}
+
+function dropUnusedShapes(): [string, null][] {
+  const used = new Set<string>();
+  for (const surface of surfaces.values()) for (const op of surface.ops) if (op.shape !== undefined) used.add(op.shape);
+  const dropped = [...shapes.keys()].filter(key => !used.has(key));
+  for (const key of dropped) shapes.delete(key);
+  return dropped.map(key => [key, null]);
+}
+
+const SVG = "http://www.w3.org/2000/svg";
+
+function createSvg<T extends SVGElement>(tag: string, attrs: Record<string, string | number> = {}): T {
+  const element = document.createElementNS(SVG, tag) as T;
+  for (const [name, value] of Object.entries(attrs)) element.setAttribute(name, String(value));
+  return element;
+}
+
+function createSurface(id: string, layer: LayerId, describe: Describe, params: SurfaceParams, ops: FlatOp[]): Surface {
+  // the images take no clicks: what is under the pointer is found the way it was, by the map and its tools
+  const container = createSvg<SVGGElement>("g", { class: "tiles", "pointer-events": "none" });
+  const clipPath = createSvg("clipPath", { id: `tiles-clip-${id}` });
+  const clip = createSvg<SVGPathElement>("path", { "clip-rule": "evenodd" });
+  clipPath.append(clip);
+  container.append(clipPath);
+  params.group.append(container);
+  const tiles = new Map<string, TileState>();
+  return {
+    id,
+    layer,
+    describe,
+    params,
+    ops,
+    size: "",
+    version: 0,
+    level: BASE_LEVEL,
+    tiles,
+    container,
+    clip,
+    levels: new Map()
+  };
+}
+
+function getLevelGroup(surface: Surface, level: number): SVGGElement {
+  let group = surface.levels.get(level);
+  if (!group) {
+    group = createSvg<SVGGElement>("g", { "data-level": level });
+    const finer = [...surface.levels].filter(([other]) => other > level).sort(([a], [b]) => a - b)[0];
+    surface.container.insertBefore(group, finer?.[1] ?? null); // finer levels are painted over coarser ones
+    surface.levels.set(level, group);
+  }
+  return group;
+}
+
+function discard(surface: Surface, tile: TileState): void {
+  for (const { image, url } of [tile, ...(tile.ready ? [tile.ready] : [])]) {
+    image?.remove();
+    if (url) URL.revokeObjectURL(url);
+  }
+  surface.tiles.delete(tile.key);
+}
+
+/** Whether the scale holds still: for a moment and through the frame after it, as a slow frame outlasts the moment */
+function followScale(scale: number): boolean {
+  if (scale === viewScale) return isStill;
+  if (isStill) followedAt = performance.now(); // a flight starts: it is followed once it has lasted a while
+  [viewScale, isStill] = [scale, false];
+  clearTimeout(settleTimer);
+  cancelAnimationFrame(settleFrame);
+  settleTimer = window.setTimeout(() => {
+    settleFrame = requestAnimationFrame(() => {
+      isStill = true; // unless the scale has moved again, which the update finds out
+      update();
+    });
+  }, SCALE_SETTLE_MS);
+  return false;
+}
+
+/** The tiles each layer needs for the view, and the ones it can let go of */
+function update(): void {
+  if (!surfaces.size) return;
+  const { bounds } = ViewportLayers.getContext();
+  const map: MapSize = { width: options.map.graph.width, height: options.map.graph.height };
+  const everywhere = { x0: 0, y0: 0, x1: map.width, y1: map.height };
+
+  const isFollowing = followScale(bounds.scale) || performance.now() - followedAt > FLIGHT_REFRESH_MS;
+  if (isFollowing) followedAt = performance.now();
+  viewLevel = getLevel(bounds.scale, window.devicePixelRatio || 1);
+
+  for (const surface of [...surfaces.values()]) {
+    if (!surface.container.isConnected) {
+      hide(surface.id); // the layer was emptied from outside
+      continue;
+    }
+    const size = `${map.width}x${map.height}`;
+    if (surface.size !== size) for (const tile of [...surface.tiles.values()]) discard(surface, tile);
+    const level = isFollowing ? viewLevel : surface.level;
+    const near = pad(bounds, getSpan(level));
+    // of the levels left behind, the last one alone stays under the new one
+    const isLeft = (tile: Tile) => tile.level !== BASE_LEVEL && tile.level !== level && tile.level !== surface.level;
+    if (level !== surface.level)
+      for (const tile of [...surface.tiles.values()]) if (isLeft(tile)) discard(surface, tile);
+    Object.assign(surface, { size, level });
+
+    const wanted = new Map<string, Tile>();
+    for (const tile of [...getTiles(everywhere, BASE_LEVEL, map), ...(isFollowing ? getTiles(bounds, level, map) : [])])
+      wanted.set(getTileKey(tile), tile);
+    for (const [key, tile] of wanted) {
+      if (surface.tiles.has(key)) continue;
+      const state = { ...tile, key, box: getTileBox(tile), wanted: surface.version, shown: -1, pending: -1 };
+      surface.tiles.set(key, { ...state, image: null, url: "", ready: null });
+    }
+
+    // tiles of another zoom stay until the ones of this zoom are all there; the ones of this zoom, while they are near
+    const isComplete = isFollowing && [...wanted.keys()].every(key => surface.tiles.get(key)!.shown >= 0);
+    for (const tile of [...surface.tiles.values()]) {
+      if (wanted.has(tile.key)) continue;
+      const isKept = tile.level === level ? intersects(tile.box, near) : !isComplete && tile.shown >= 0;
+      if (!isKept) discard(surface, tile);
+    }
+    arrange(surface);
+  }
+  pump();
+}
+
+/** the level groups as the tiles are: empty ones gone, every level but the top one hidden where the top one is painted */
+function arrange(surface: Surface): void {
+  const used = new Set(Array.from(surface.tiles.values(), tile => tile.level));
+  for (const [level, group] of surface.levels) {
+    if (!used.has(level) && !group.childElementCount) {
+      group.remove();
+      surface.levels.delete(level);
+    } else if (level === surface.level) group.removeAttribute("clip-path");
+    else group.setAttribute("clip-path", `url(#tiles-clip-${surface.id})`);
+  }
+
+  const holes = Array.from(surface.tiles.values())
+    .filter(tile => tile.level === surface.level && tile.shown >= 0)
+    .map(({ box }) => `M${box.x0},${box.y0}H${box.x1}V${box.y1}H${box.x0}Z`);
+  const d = `M-1e7,-1e7H1e7V1e7H-1e7Z${holes.join("")}`;
+  if (surface.clip.getAttribute("d") !== d) surface.clip.setAttribute("d", d);
+}
+
+/** hand the idle workers the tiles that need paint most: the base first, then the view from its middle outwards */
+function pump(): void {
+  const workers = getPool();
+  const idle = workers.filter(entry => !entry.job);
+  if (!idle.length) return;
+
+  const { bounds } = ViewportLayers.getContext();
+  const [x, y] = [(bounds.x0 + bounds.x1) / 2, (bounds.y0 + bounds.y1) / 2];
+  const waiting: { surface: Surface; tile: TileState; rank: number }[] = [];
+  for (const surface of surfaces.values()) {
+    for (const tile of surface.tiles.values()) {
+      if (tile.shown === tile.wanted || tile.pending === tile.wanted || !isWanted(surface, tile)) continue;
+      const order = tile.level !== BASE_LEVEL ? 1 : tile.shown < 0 ? 0 : 2;
+      const distance = Math.hypot((tile.box.x0 + tile.box.x1) / 2 - x, (tile.box.y0 + tile.box.y1) / 2 - y);
+      waiting.push({ surface, tile, rank: order * 1e9 + distance });
+    }
+  }
+  waiting.sort((a, b) => a.rank - b.rank);
+
+  const map: MapSize = { width: options.map.graph.width, height: options.map.graph.height };
+  for (const [index, entry] of idle.entries()) {
+    const next = waiting[index];
+    if (!next) return;
+    const { surface, tile } = next;
+    tile.pending = tile.wanted;
+    entry.job = { id: ++jobs, surface, tile, version: tile.wanted };
+    const { level, column, row } = tile;
+    post(entry.worker, { type: "paint", job: entry.job.id, surface: surface.id, tile: { level, column, row }, map });
+  }
+}
+
+const post = (worker: Worker, message: TileMessage): void => worker.postMessage(message);
+
+function broadcast(message: TileMessage): void {
+  for (const { worker } of pool ?? []) post(worker, message);
+}
+
+function getPool(): PoolWorker[] {
+  if (pool) return pool;
+  const count = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 2) - 1));
+  pool = Array.from({ length: count }, () => {
+    const worker = new Worker(new URL("./tile-worker.ts", import.meta.url), { type: "module" });
+    const entry: PoolWorker = { worker, job: null };
+    worker.addEventListener("message", ({ data }: MessageEvent<TileReply>) => receive(entry, data));
+    worker.addEventListener("error", fail);
+    return entry;
+  });
+  // born after the layers were described: they are told everything so far
+  broadcast({ type: "shapes", shapes: Array.from(shapes, ([key, { d }]) => [key, d]) });
+  for (const { id, params } of surfaces.values()) broadcast({ type: "surface", id, ops: params.ops });
+  return pool;
+}
+
+/** the workers cannot run here: the layers are drawn as shapes for the rest of the session */
+function fail(event: ErrorEvent): void {
+  if (broken) return;
+  broken = true;
+  ERROR && console.error("Map tiles are off: the tile worker failed", event.message);
+  for (const { worker } of pool ?? []) worker.terminate();
+  Layers.draw(...new Set(Array.from(surfaces.values(), surface => surface.layer)));
+}
+
+function receive(entry: PoolWorker, { job, url, error }: TileReply): void {
+  const current = entry.job;
+  if (current?.id !== job) return;
+  entry.job = null;
+  const { surface, tile, version } = current;
+
+  if (!isLive(surface, tile)) {
+    if (url) URL.revokeObjectURL(url);
+  } else if (error || version !== tile.wanted) {
+    if (url) URL.revokeObjectURL(url);
+    if (error) ERROR && console.error(`Tile ${surface.id} ${tile.key} failed:`, error);
+    // a failed tile is not asked for again until the layer changes; one the layer left behind is painted again
+    Object.assign(tile, { shown: error ? version : tile.shown, pending: -1 });
+  } else present(surface, tile, url, version);
+  pump();
+}
+
+const isLive = (surface: Surface, tile: TileState): boolean =>
+  surfaces.get(surface.id) === surface && surface.tiles.get(tile.key) === tile;
+
+/** load a painted tile, out of sight: it is shown with the others that are ready, in one go */
+function present(surface: Surface, tile: TileState, url: string | null, version: number): void {
+  const setReady = (image: SVGImageElement | null, url: string) => {
+    if (tile.ready) discardImage(tile.ready);
+    tile.ready = { image, url, version };
+    scheduleSwap();
+  };
+  if (!url) return void setReady(null, "");
+
+  const density = getDensity(tile.level);
+  const image = createSvg<SVGImageElement>("image", {
+    href: url,
+    x: tile.box.x0 - GUTTER / density,
+    y: tile.box.y0 - GUTTER / density,
+    width: getSpan(tile.level) + (2 * GUTTER) / density,
+    height: getSpan(tile.level) + (2 * GUTTER) / density,
+    preserveAspectRatio: "none",
+    visibility: "hidden"
+  });
+  const finish = (loaded: boolean) => {
+    loading--;
+    const isCurrent = isLive(surface, tile) && tile.pending === version; // not repainted or dropped while it loaded
+    if (isCurrent && loaded) return setReady(image, url);
+    discardImage({ image, url });
+    if (isCurrent) Object.assign(tile, { shown: version, pending: -1 });
+  };
+  image.addEventListener("load", () => finish(true), { once: true });
+  image.addEventListener("error", () => finish(false), { once: true });
+  loading++;
+  getLevelGroup(surface, tile.level).append(image);
+}
+
+function discardImage({ image, url }: { image: SVGImageElement | null; url: string }): void {
+  image?.remove();
+  if (url) URL.revokeObjectURL(url);
+}
+
+/** show the ready tiles: at once when nothing else is on its way, otherwise a batch at a time */
+function scheduleSwap(): void {
+  const isBusy = loading > 0 || (pool?.some(entry => entry.job) ?? false);
+  const wait = isBusy ? Math.max(0, SWAP_INTERVAL_MS - (performance.now() - lastSwap)) : 0;
+  if (swapTimer && wait) return; // the batch on its way takes this one along
+  clearTimeout(swapTimer);
+  swapTimer = window.setTimeout(() => requestAnimationFrame(swap), wait);
+}
+
+/** each ready tile takes the place of what it replaces: nothing blinks, as the new image is loaded */
+function swap(): void {
+  [swapTimer, lastSwap] = [0, performance.now()];
+  for (const surface of surfaces.values()) {
+    for (const tile of surface.tiles.values()) {
+      if (!tile.ready) continue;
+      const { image, url, version } = tile.ready;
+      discardImage(tile);
+      image?.removeAttribute("visibility");
+      Object.assign(tile, { image, url, shown: version, ready: null });
+      if (tile.pending === version) tile.pending = -1;
+    }
+  }
+  update();
+}
+
+ViewportLayers.register({
+  id: "tiles",
+  render: ({ root }) => (root === document ? update() : drawShapesIn(root)),
+  isRaster: true
+});
+
+export const Tiles = { isOn, show, hide, setShape, isStale, strip, isSettled };

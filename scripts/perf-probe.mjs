@@ -12,6 +12,8 @@
  *                                               (8, about 50k cells, by default) converted for drawing: what a
  *                                               land-brush stroke costs and what moving the view costs, split by
  *                                               the kind of work the browser's main thread does for it
+ *   node scripts/perf-probe.mjs --shapes        sea, land and heights as SVG shapes instead of tiles: the other
+ *                                               half of a comparison
  *
  * CHROMIUM_PATH points at a browser binary when Playwright's managed one is missing or mismatched; --gpu needs a
  * full Chrome (Chrome for Testing), not the headless shell.
@@ -55,6 +57,12 @@ await page.goto(url);
 await page.waitForFunction(() => window.__mapsGenerated > 0, null, { timeout: 120000 });
 report.firstMapMs = Date.now() - loadStart;
 await page.waitForTimeout(1000);
+if (args.includes("--shapes")) {
+  await page.evaluate(() => {
+    Options.set(o => (o.app.performance.tiles = false));
+    Layers.draw("ocean", "landmass", "heightmap");
+  });
+}
 
 /** generate one map through the given global, then time a full draw and the single-layer redraws */
 const measureMap = (generator, layers) =>

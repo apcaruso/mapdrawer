@@ -53,6 +53,15 @@ const SETTINGS: Setting[] = [
       { value: "continuous", label: "While zooming" },
       { value: "settled", label: "After zoom" }
     ]
+  },
+  {
+    key: "tiles",
+    label: "Sea, land and heights",
+    tip: "As images, the sea, the land and the heightmap are painted in the background, a few screens at a time: zooming and panning stay fast on big maps. As shapes they are part of the page, the way they were before",
+    choices: [
+      { value: "true", label: "As images" },
+      { value: "false", label: "As shapes" }
+    ]
   }
 ];
 
@@ -92,7 +101,7 @@ function render(): void {
 
 /** A select carries strings; the field decides what the string means */
 function update(key: keyof Settings, raw: string): void {
-  if (key === "stateHalos") setPerformanceSetting(key, raw === "true");
+  if (key === "stateHalos" || key === "tiles") setPerformanceSetting(key, raw === "true");
   else setPerformanceSetting(key, raw as Settings[typeof key]);
 }
 

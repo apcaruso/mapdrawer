@@ -5,6 +5,7 @@ import { ensureEl } from "@/utils/nodeUtils";
 import { roundedLine } from "@/utils/pathUtils";
 import { getCoastalDistances, getCoastalWaves } from "./coastal-waves";
 import { drawCoastalBands, getCoastalBandReach, removeCoastalBands } from "./draw-coastal-bands";
+import { type SurfaceParams, Tiles } from "./tiles/tiles";
 
 /**
  * The two full-graph rects the rings are drawn over: the textured pattern fill and the flat base
@@ -50,35 +51,58 @@ function sizeToGraph(rect: SVGRectElement): void {
   rect.setAttribute("height", String(options.map.graph.height));
 }
 
+const RING_FILL = "#ecf2f9";
+let rings: { paths: string[]; opacity: number } = { paths: [], opacity: 0 }; // as last drawn, from the coast outwards
+
 /** the ocean outline rings, stacked from the coast outwards so the overlap deepens the shade */
 export function drawOcean(): void {
-  removeOcean();
+  removeRings();
+  removeCoastalWaves();
+  removeCoastalBands();
   applyOceanPattern();
   drawOceanBase();
   drawCoastalWaves();
   drawCoastalBands();
   const oceanLayers = ensureEl<SVGGElement>("oceanLayers");
 
-  const limits = Ocean.getLimits(styles.ocean.oceanLayers.options.outline);
-  if (!limits.length) return;
-
   TIME && console.time("drawOcean");
 
-  const opacity = rn(0.4 / limits.length, 2);
+  const limits = Ocean.getLimits(styles.ocean.oceanLayers.options.outline);
   const lineGen = roundedLine(curveBasisClosed);
-  const paths = Ocean.generate(limits)
-    .map(({ rings }) => rings.map(ring => lineGen(ring) || "").join(""))
-    .filter(Boolean)
-    .map(path => /* html */ `<path d="${path}" fill="#ecf2f9" fill-opacity="${opacity}"></path>`);
-
-  oceanLayers.insertAdjacentHTML("beforeend", paths.join(""));
+  const paths = limits.length
+    ? Ocean.generate(limits).map(layer => layer.rings.map(ring => lineGen(ring) || "").join(""))
+    : [];
+  rings = { paths: paths.filter(Boolean), opacity: limits.length ? rn(0.4 / limits.length, 2) : 0 };
+  if (!Tiles.show("oceanLayers", "ocean", () => describeOcean(oceanLayers))) drawRings(oceanLayers);
 
   TIME && console.timeEnd("drawOcean");
 }
 
+/** the rings as tiles, painted over the base colour: a tile is then solid, and neighbours can overlap unseen */
+function describeOcean(group: Element): SurfaceParams | null {
+  if (!rings.paths.length) return null;
+  const base = group.querySelector("#oceanBase");
+  const fill = styles.ocean.base.attrs.fill ?? (base ? getComputedStyle(base).fill : "none");
+  const shapes = rings.paths.map((path, index): [string, string] => [`ocean:${index}`, path]);
+  const ops = shapes.map(([shape]) => ({ shape, fill: RING_FILL, alpha: rings.opacity }));
+  return { group, shapes, ops: [{ fill }, ...ops], drawShapes: drawRings };
+}
+
+function drawRings(group: Element): void {
+  const paths = rings.paths.map(
+    path => /* html */ `<path d="${path}" fill="${RING_FILL}" fill-opacity="${rings.opacity}"></path>`
+  );
+  group.insertAdjacentHTML("beforeend", paths.join(""));
+}
+
+function removeRings(): void {
+  for (const path of Array.from(document.querySelectorAll("#oceanLayers > path"))) path.remove();
+}
+
 /** drop the rings, waves and bands, keeping the two full-graph rects drawOceanBase owns */
 export function removeOcean(): void {
-  for (const path of Array.from(document.querySelectorAll("#oceanLayers path"))) path.remove();
+  removeRings();
+  Tiles.hide("oceanLayers");
   removeCoastalWaves();
   removeCoastalBands();
 }

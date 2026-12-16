@@ -26,7 +26,7 @@
 | 7.1 — Correzioni dalla prova d'uso | ✅ | Disegnare le nazioni e cambiare vista. Vedi sotto |
 | 8 — Generatori come assistenti | ❌ scartato | Decisione dell'utente: è uno strumento per disegnare, la generazione non serve |
 | 9 — Rifinitura | in corso | Priorità: workflow fluido e nessun bug invalidante. Vedi sotto |
-| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Vedi sotto |
+| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 avviata: motore a tasselli, con mare, terre e altimetria. Vedi sotto |
 
 Lingua dell'interfaccia: **inglese**. Moduli nascosti: economia (beni, mercati, produzione, commercio), militare, journeys.
 
@@ -477,7 +477,8 @@ celle d'acqua con stato, fiumi e strade solo sul loro terreno.
 che cresce man mano. Il piano ha sette fasi:
 0. misure su una mappa popolata;
 1. modifiche che costano quanto il tratto e non quanto la mappa;
-2. motore a tasselli: i layer pesanti disegnati su canvas nei worker, l'SVG sopra per etichette, icone e strumenti;
+2. motore a tasselli: i layer pesanti dipinti su canvas nei worker e mostrati come immagini, l'SVG per etichette,
+   icone e strumenti;
 3. zoom profondo, fino a 1 m per pixel;
 4. dettaglio regionale;
 5. città generate dentro la mappa;
@@ -582,6 +583,93 @@ Lo spostamento non cambia: 9–10 ms a vista intera, 16–21 ms da zoomati.
   WebGL, che decide l'ultimo passo del motore a tasselli.
 - Dopo un Annulla nome e gruppo delle isole toccate vengono ricalcolati invece che ripristinati: le isole non sono
   nella storia. Era così anche prima.
+
+### Cosa fa lo Step 10, Fase 2 (in corso): motore a tasselli
+
+**Cosa c'è.** Il motore, e i primi tre layer che lo usano: gli anelli del mare, le terre emerse e l'altimetria. Gli
+altri layer pesanti (stati e confini, fiumi, strade, laghi, costa, ghiacci) sono ancora forme SVG.
+
+**Come funziona** (`src/renderers/tiles/`).
+- **Tasselli.** La mappa è tagliata in quadrati da 512 pixel, un livello per ogni raddoppio dello zoom
+  (`tile-grid.ts`). Il livello 0 copre tutta la mappa e resta sempre: fa da sfondo dove i tasselli fini non sono
+  ancora pronti. Ogni tassello sborda di 1 pixel sui vicini, così non si vedono giunzioni.
+- **Chi dipinge.** Il renderer del layer non scrive più i tracciati nella pagina: li descrive (`Tiles.show`) come
+  contorni e riempimenti in ordine. Un gruppo di worker li dipinge su canvas (`tile-worker.ts`, `tile-painter.ts`)
+  e restituisce un'immagine PNG. Il thread principale non rasterizza nulla.
+- **Dove si vedono.** Le immagini stanno dentro il gruppo SVG del layer, non su un canvas sotto la mappa come
+  diceva il piano. Così l'ordine dei layer, l'opacità, i filtri e tutto il resto dell'app restano quelli di prima,
+  e la migrazione si fa un layer alla volta.
+- **Maschere.** La maschera delle terre è dipinta dentro il tassello (isole, meno i laghi), quindi il browser non
+  la ricalcola a ogni fotogramma. Con un filtro sul gruppo la maschera resta al browser.
+- **Modifiche.** A ogni ridisegno il motore confronta il tracciato nuovo con il vecchio (`path-geometry.ts`) e
+  trova il riquadro in cui differiscono, anche se il contorno parte da un altro punto. Si ridipingono solo i
+  tasselli che quel riquadro tocca. Un tratto del pennello ne rifà 2 per layer: uno di base e uno della vista.
+- **Zoom.** Mentre la scala si muove non si chiede nulla di nuovo: si stira ciò che c'è. Il livello giusto si
+  prende quando lo zoom si ferma (80 ms e un fotogramma), e ogni 400 ms durante un volo lungo. I tasselli pronti
+  entrano a gruppi, e il livello vecchio resta sotto finché il nuovo non è completo.
+- **Quando torna alle forme.** Con i tasselli spenti, nell'editor dell'altimetria, con un filtro sulle terre, se i
+  worker non partono o se il browser non ha `OffscreenCanvas`. Il layer si ridisegna come prima.
+- **File.** Esportazioni SVG, PNG e JPEG ricevono le forme, non le immagini. Il salvataggio `.map` non contiene
+  tasselli.
+- **Opzione.** Options → Performance → "Sea, land and heights": As images (predefinito) o As shapes.
+
+**Anelli del mare stabili** (`ocean-generator.ts`). Gli anelli tengono un punto ogni *n*, contando dall'inizio
+dell'anello: un tratto spostava il conteggio e cambiava l'anello su mezza mappa. Ora il conteggio riparte ai
+vertici scelti dal loro numero, e l'anello cambia solo vicino al tratto. La forma degli anelli è leggermente
+diversa da prima su ogni mappa.
+
+**Bug corretto: esportare la vista corrente con il rilievo acceso.** Dalla Fase 1 l'esportazione PNG o JPEG della
+vista corrente falliva con un errore di selettore, per le immagini a tasselli del rilievo nella copia. Ora la copia
+riceve le icone come elementi (`ViewportLayers.renderRasterTo`).
+
+**Misure** (stesso container: 4 core, Chromium headless, rasterizzazione software senza GPU).
+
+Zoom continuo di 2 secondi con la rotella, vista fisica. Fotogrammi mostrati e CPU per fotogramma.
+
+| Solo mare, terre e altimetria visibili | Tasselli | Forme |
+| --- | --- | --- |
+| 10k celle, zoom avanti | 49 fotogrammi, raster 76 ms, thread principale 20 ms | 40, 94 ms, 24 ms |
+| 10k celle, zoom indietro | 57, 64 ms, 17 ms | 57, 70 ms, 17 ms |
+| 50k celle, zoom avanti | 45, 75 ms, 25 ms | 29, 129 ms, 37 ms |
+| 50k celle, zoom indietro | 54, 64 ms, 24 ms | 42, 104 ms, 23 ms |
+
+- Con i tasselli il costo non cresce con la mappa: 75 ms a 50k celle come a 10k. Con le forme sale da 94 a 129.
+- Con tutti i layer della vista fisica la differenza quasi sparisce: a 50k celle 301 contro 416 ms di raster per
+  fotogramma in avanti, 330 contro 349 indietro. Il resto del tempo è degli altri layer, ancora SVG.
+
+| Tratto del pennello terra, 50k celle | Tasselli | Forme |
+| --- | --- | --- |
+| Gestore del rilascio | 210 ms | 173–207 ms |
+| — di cui ridisegno dei layer | 106 ms | 84–92 ms |
+
+- Il ridisegno costa 10–20 ms in più: il confronto dei tracciati (6–10 ms) e l'invio ai worker.
+- Un tassello costa al worker 1–8 ms di pittura e 7–20 ms di codifica PNG (7–29 KB), e al thread principale circa
+  3,5 ms quando viene mostrato. Dopo uno zoom la vista è completa in 0,6–1,3 s, fino a 2,1 s a densità 2.
+
+**Verifiche.**
+- Confronto tra immagini con le forme, a vista intera, zoom 4 e zoom 12, e dopo tre tratti del pennello:
+  differiscono solo pixel isolati sui bordi, al più 222 su 1,3 milioni oltre 24 livelli su 255. I tasselli hanno i
+  bordi sfumati e l'SVG no.
+- Zoom, spostamento, volo, cambio di colori e filtri, layer spento e riacceso, editor dell'altimetria, mappa
+  rigenerata, salva e ricarica, tasselli spenti: nessun errore, e il layer torna ai tasselli quando può.
+- Esportazioni e salvataggio non contengono immagini né attributi del motore.
+- La build di produzione include il worker e mostra i tasselli.
+- Test nuovi: `path-geometry.test.ts`, `tile-grid.test.ts`, `tile-painter.test.ts`.
+- `node scripts/perf-probe.mjs --populated --shapes` misura con i tasselli spenti, per il confronto.
+
+**Limiti noti.**
+- **Senza GPU non si vede il guadagno vero.** Qui il browser rasterizza con la CPU, e stirare immagini costa quasi
+  quanto riempire tracciati. Con una GPU le immagini sono rettangoli già pronti: è lì che i tasselli devono
+  rendere, e non è misurato.
+- **Tre layer non bastano.** Lo zoom con tutti i layer accesi resta com'era, finché non passano ai tasselli anche
+  stati, confini, fiumi, strade, laghi e costa.
+- **Troppe immagini su schermi densi.** Ogni layer ha i suoi tasselli: a zoom profondo sono circa 100 immagini a
+  densità 1 e 264 a densità 2 (Retina). Ognuna costa al thread principale quando entra. Rimedi: un solo tassello per più
+  layer vicini, tasselli più grandi sugli schermi densi.
+- **Codifica PNG.** È la parte più lenta del worker. Non blocca la pagina, ma ritarda il dettaglio.
+- **Primo tratto che divide un'isola.** Le isole vengono rinumerate e la costa frastagliata di alcune cambia, come
+  prima: si ridipingono 8–9 tasselli su 21 invece di 2.
+- **Durante uno zoom lungo la vista è sfocata** fino al prossimo aggiornamento (al più 400 ms).
 
 ### Misure dopo lo Step 1
 

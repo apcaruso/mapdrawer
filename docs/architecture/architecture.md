@@ -654,6 +654,12 @@ reflow. **Minimising element count is the single biggest rendering lever.**
   change actually touches, through `Layers.draw(...)`.
 - **Round coordinates** (`rn`) in path data — shorter strings parse and paint faster and
   shrink saved SVG.
+- **Big fills as tiles.** A layer of large filled shapes (sea, land, heights) hands them to
+  `Tiles.show` (`renderers/tiles/`): workers paint them as images, a level per zoom, shown inside
+  the layer's own group, so order, opacity and filters stay as they are. The renderer still owns
+  the shapes — it describes them as outlines and fills, and draws them as SVG itself whenever
+  `show` returns false (tiles off, a style tiles cannot paint, the heightmap editor) and for
+  files. An edit repaints only the tiles the changed outline reaches.
 
 ## Controllers (listeners & cleanup)
 

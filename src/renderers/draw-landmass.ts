@@ -1,18 +1,55 @@
 import type { Layer } from "@/components/layers";
 import { Coastline } from "@/generators/coastline-generator";
 import type { Feature } from "@/generators/features-generator";
+import type { FillOp } from "@/renderers/tiles/tile-painter";
+import { type SurfaceParams, Tiles } from "@/renderers/tiles/tiles";
 import { ensureEl, findEl } from "@/utils";
 
 let drawn: { element: Element; shape: string } | null = null; // what #featurePaths holds
 
+const getLandFeatures = (): Feature[] => pack.features.filter(feature => feature && feature.type !== "ocean");
+// by first cell: an edit that splits an island renumbers the features after it, and those have not changed
+const getShapeId = (feature: Feature): string => `feature:${feature.firstCell}`;
+
+/** the outlines of the land and the lakes, as the tile engine names them */
+export const getLandShapes = (): [string, string][] =>
+  getLandFeatures().map(feature => [getShapeId(feature), Coastline.getFeaturePath(feature)]);
+
+/** what the land mask lets through, as fills: every island in turn, the lakes cut out of what is under them */
+export const getLandCover = (fill: string): FillOp[] =>
+  getLandFeatures().map(feature => ({ shape: getShapeId(feature), fill, cut: feature.type === "lake" }));
+
 /**
- * The landmass is a plain rect shown through the land mask. The layer also owns the shared feature
- * geometry in defs: the coastline and lakes layers reference it, so it is drawn before both of them
+ * The landmass is a plain rect shown through the land mask, or tiles of the same picture. The layer also owns the
+ * shared feature geometry in defs: the coastline and lakes layers reference it, so it is drawn before both of them
  */
 export function drawLandmass(layer: Layer): void {
   TIME && console.time("drawLandmass");
+  const isRebuilt = drawFeaturePaths();
 
-  const features = pack.features.filter(feature => feature && feature.type !== "ocean");
+  const group = layer.getEl();
+  const cover = group.querySelector(":scope > rect");
+  if (Tiles.show("landmass", "landmass", () => describeLandmass(group))) cover?.remove();
+  else if (isRebuilt || !cover) drawCover(group);
+
+  TIME && console.timeEnd("drawLandmass");
+}
+
+/** a filter works on the rect before the mask cuts it: with one the layer stays as shapes */
+function describeLandmass(group: Element): SurfaceParams | null {
+  if (styles.landmass.attrs.filter) return null;
+  const fill = styles.landmass.attrs.fill ?? getComputedStyle(group).fill;
+  return { group, shapes: getLandShapes(), ops: getLandCover(fill), masked: true, drawShapes: drawCover };
+}
+
+function drawCover(group: Element): void {
+  const { width, height } = options.map.graph;
+  group.innerHTML = /* html */ `<rect x="0" y="0" width="${width}" height="${height}" />`;
+}
+
+/** the feature outlines and the masks made of them, in defs. False when the features drawn only had to be reshaped */
+function drawFeaturePaths(): boolean {
+  const features = getLandFeatures();
   const featurePaths = ensureEl("featurePaths");
   const { width, height } = options.map.graph;
   const shape = `${width}x${height}|${features.map(({ i, type }) => `${i}${type[0]}`).join()}`;
@@ -24,8 +61,7 @@ export function drawLandmass(layer: Layer): void {
       const element = featurePaths.children[index];
       if (element.getAttribute("d") !== path) element.setAttribute("d", path);
     });
-    TIME && console.timeEnd("drawLandmass");
-    return;
+    return false;
   }
 
   const paths: string[] = [];
@@ -50,13 +86,12 @@ export function drawLandmass(layer: Layer): void {
   drawn = { element: featurePaths, shape };
   ensureEl("land").innerHTML = landMask.join("");
   ensureEl("water").innerHTML = waterMask.join("");
-
-  layer.getEl().innerHTML = /* html */ `<rect x="0" y="0" width="${width}" height="${height}" />`;
-
-  TIME && console.timeEnd("drawLandmass");
+  return true;
 }
 
 /** Rebuild one feature's shared path; every layer referencing it follows */
 export function drawFeaturePath(feature: Feature): void {
-  findEl(`feature_${feature.i}`)?.setAttribute("d", Coastline.getFeaturePath(feature));
+  const path = Coastline.getFeaturePath(feature);
+  findEl(`feature_${feature.i}`)?.setAttribute("d", path);
+  Tiles.setShape(getShapeId(feature), path);
 }

@@ -27,6 +27,7 @@ import { GraphOverride } from "@/generators/graph-override";
 import { removeEmblem } from "@/renderers/draw-emblems";
 import { moveCircle, removeCircle } from "@/renderers/overlays/brush-circle";
 import { drawDrainage, removeDrainage } from "@/renderers/overlays/drainage";
+import { TILED_LAYERS } from "@/renderers/tiles/tiles";
 import { downloadFile, getFileName, uploadFile } from "@/utils";
 import {
   createFileInput,
@@ -362,6 +363,7 @@ function enterHeightmapEditMode(mode: string, tool?: string): void {
   Layers.set([]); // turn off all layers
 
   customization = 1;
+  Layers.draw(...TILED_LAYERS); // the editor works on the shapes of the sea and the land, not on tiles of them
   closeDialogs();
   tip('Heightmap edit mode is active. Click on "Exit Customization" to finalize the heightmap', true);
 

@@ -1,0 +1,130 @@
+import { describe, expect, it } from "vitest";
+import type { Box } from "./path-geometry";
+import { type Canvas2D, type Outline, type PaintOp, paintTile, TILE_PIXELS } from "./tile-painter";
+
+const map = { width: 1024, height: 512 };
+const tile = { level: 1, column: 1, row: 0 }; // 256..512 across, 0..256 down
+
+interface FakePath {
+  names: string[];
+}
+
+/** a painter that writes down what is asked of its canvases */
+function createPainter(shapes: Record<string, Record<string, Box>>) {
+  const log: string[] = [];
+  let canvases = 0;
+  const asPath = (path: FakePath) => path as unknown as Path2D;
+
+  const createCanvas = (size: number): Canvas2D => {
+    const id = ++canvases;
+    const write = (text: string) => log.push(`${id}: ${text}`);
+    const canvas = {
+      canvas: { id } as unknown as CanvasImageSource,
+      fillStyle: "",
+      globalAlpha: 1,
+      globalCompositeOperation: "source-over",
+      beginPath: () => {},
+      rect: () => {},
+      clip: () => {},
+      setTransform: (...matrix: number[]) => write(`aim ${matrix.join(" ")}`),
+      translate: (x: number, y: number) => write(`move ${x} ${y}`),
+      fillRect: (x: number, y: number, width: number, height: number) =>
+        write(`rect ${x} ${y} ${width} ${height} ${canvas.fillStyle}`),
+      fill: (path: FakePath) =>
+        write(
+          `fill ${path.names.join("+")} ${canvas.fillStyle} ${canvas.globalAlpha} ${canvas.globalCompositeOperation}`
+        ),
+      drawImage: (source: { id: number }) => write(`draw ${source.id} ${canvas.globalCompositeOperation}`)
+    };
+    write(`new ${size}`);
+    return canvas as unknown as Canvas2D;
+  };
+
+  return {
+    log,
+    painter: {
+      createCanvas,
+      createPath: () => {
+        const path: FakePath & { addPath: (other: FakePath) => void } = {
+          names: [],
+          addPath: other => path.names.push(...other.names)
+        };
+        return asPath(path);
+      },
+      getOutlines: (shape: string): Outline[] =>
+        Object.entries(shapes[shape] ?? {}).map(([name, box]) => ({ box, path: asPath({ names: [name] }) }))
+    }
+  };
+}
+
+const near = { x0: 300, y0: 10, x1: 400, y1: 90 };
+const far = { x0: 600, y0: 300, x1: 700, y1: 400 };
+
+describe("paintTile", () => {
+  it("paints nothing when no fill reaches the tile", () => {
+    const { painter, log } = createPainter({ land: { far } });
+    expect(paintTile([{ shape: "land", fill: "#eee" }], tile, map, painter)).toBeNull();
+    expect(log.filter(line => line.includes("fill"))).toEqual([]);
+  });
+
+  it("aims the map at the tile, the gutter around it", () => {
+    const { painter, log } = createPainter({ land: { near } });
+    expect(paintTile([{ shape: "land", fill: "#eee" }], tile, map, painter)).not.toBeNull();
+    expect(log.slice(0, 2)).toEqual([`1: new ${TILE_PIXELS}`, "1: aim 2 0 0 2 -511 1"]);
+  });
+
+  it("fills in order, with the outlines that reach the tile only", () => {
+    const { painter, log } = createPainter({ land: { near, far }, lake: { near } });
+    const ops: PaintOp[] = [
+      { shape: "land", fill: "#eee", alpha: 0.5 },
+      { shape: "lake", fill: "#00f", cut: true }
+    ];
+    paintTile(ops, tile, map, painter);
+    expect(log.slice(2)).toEqual(["1: fill near #eee 0.5 source-over", "1: fill near #000 1 destination-out"]);
+  });
+
+  it("fills the whole tile for a fill with no shape, and moves a shifted one", () => {
+    const { painter, log } = createPainter({ land: { near } });
+    paintTile([{ fill: "#abc" }, { shape: "land", fill: "#eee", dx: 1, dy: 2 }], tile, map, painter);
+    expect(log.slice(2)).toEqual([
+      "1: rect 255 -1 258 258 #abc",
+      "1: move 1 2",
+      "1: fill near #eee 1 source-over",
+      "1: move -1 -2"
+    ]);
+  });
+
+  it("counts the shift when it tells whether an outline reaches the tile", () => {
+    const { painter } = createPainter({ land: { edge: { x0: 100, y0: 10, x1: 250, y1: 90 } } });
+    expect(paintTile([{ shape: "land", fill: "#eee" }], tile, map, painter)).toBeNull();
+    expect(paintTile([{ shape: "land", fill: "#eee", dx: 10 }], tile, map, painter)).not.toBeNull();
+  });
+
+  it("keeps what is painted only where the mask paints", () => {
+    const { painter, log } = createPainter({ heights: { near }, land: { near } });
+    const ops: PaintOp[] = [{ shape: "heights", fill: "#964" }, { mask: [{ shape: "land", fill: "#fff" }] }];
+    expect(paintTile(ops, tile, map, painter)).not.toBeNull();
+    expect(log.slice(2)).toEqual([
+      "1: fill near #964 1 source-over",
+      `2: new ${TILE_PIXELS}`,
+      "2: aim 2 0 0 2 -511 1",
+      "2: fill near #fff 1 source-over",
+      "1: aim 1 0 0 1 0 0",
+      "1: draw 2 destination-in",
+      "1: aim 2 0 0 2 -511 1"
+    ]);
+  });
+
+  it("leaves the tile empty when the mask paints nothing on it", () => {
+    const { painter } = createPainter({ heights: { near }, land: { far } });
+    const ops: PaintOp[] = [{ shape: "heights", fill: "#964" }, { mask: [{ shape: "land", fill: "#fff" }] }];
+    expect(paintTile(ops, tile, map, painter)).toBeNull();
+  });
+
+  it("does not paint a mask over an empty tile", () => {
+    const { painter, log } = createPainter({ heights: { far }, land: { near } });
+    const ops: PaintOp[] = [{ shape: "heights", fill: "#964" }, { mask: [{ shape: "land", fill: "#fff" }] }];
+    expect(paintTile(ops, tile, map, painter)).toBeNull();
+    expect(log.filter(line => line.includes("new"))).toHaveLength(1);
+  });
+});

@@ -133,6 +133,12 @@ a {
   fill-rule: evenodd;
 }
 
+/* tiles are painted with the mask of their layer in them */
+#landmass[data-tiles="masked"],
+[data-tiles="masked"] {
+  mask: none;
+}
+
 #lakes {
   mask: url(#water);
 }

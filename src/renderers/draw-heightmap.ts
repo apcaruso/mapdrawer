@@ -24,8 +24,11 @@ import {
 import { tip } from "../components/tooltips";
 import { round } from "../utils";
 import { roundedLine } from "../utils/pathUtils";
+import { getLandCover, getLandShapes } from "./draw-landmass";
 import { getHeightContours, smoothContourHeights } from "./heightmap-contours";
 import { getHachures } from "./heightmap-hachures";
+import type { PaintOp } from "./tiles/tile-painter";
+import { type SurfaceParams, Tiles } from "./tiles/tiles";
 
 const HACHURE_LEVEL = 4; // height units between the levels hachure strokes are seeded along
 
@@ -58,9 +61,31 @@ let traced: {
   tail: number[];
 } | null = null;
 
+/** One fill of the heightmap: a height level, or the whole map under the levels */
 interface Fill {
-  tag: "rect" | "path";
-  attrs: [string, string][];
+  fill: string;
+  height?: number;
+  path?: string;
+  isTerrace?: boolean; // the darker copy of a level, set off below it
+}
+
+const TERRACE_SHIFT = [0.7, 1.4];
+const getShapeId = (height: number): string => `heights:${height}`;
+
+/** the attributes of the element a fill is drawn as */
+function getFillAttrs({ fill, height, path, isTerrace }: Fill): [string, string][] {
+  if (path === undefined) {
+    const { width, height: graphHeight } = options.map.graph;
+    return [
+      ["x", "0"],
+      ["y", "0"],
+      ["width", String(width)],
+      ["height", String(graphHeight)],
+      ["fill", fill]
+    ];
+  }
+  const transform: [string, string][] = isTerrace ? [["transform", "translate(.7,1.4)"]] : [];
+  return [["d", path], ...transform, ["fill", fill], ["data-height", String(height)]];
 }
 
 /** cell ids by height, ties in id order: a stable sort, in one pass */
@@ -91,11 +116,13 @@ const fillKey = (tag: string, get: (name: string) => string | null | undefined) 
   `${tag} ${get("data-height") ?? ""} ${get("transform") ?? ""}`;
 
 /** bring the fills of a group to the given ones: an element is kept for its height, only what differs is written */
-function syncFills(group: SVGGElement | null, fills: Fill[]): void {
+function syncFills(group: Element | null, fills: Fill[]): void {
   if (!group) return;
-  const wanted = new Map(fills.map(fill => [fillKey(fill.tag, name => new Map(fill.attrs).get(name)), fill]));
+  const drawn = fills.map(fill => ({ tag: fill.path === undefined ? "rect" : "path", attrs: getFillAttrs(fill) }));
+  const wanted = new Map(drawn.map(fill => [fillKey(fill.tag, name => new Map(fill.attrs).get(name)), fill]));
   const kept = new Map<string, Element>();
   for (const child of Array.from(group.children)) {
+    if (child.tagName === "g") continue; // contours, hachures and tiles are not fills
     const key = fillKey(child.tagName, name => child.getAttribute(name));
     if (kept.has(key) || wanted.get(key)?.attrs.length !== child.attributes.length) child.remove();
     else kept.set(key, child);
@@ -108,6 +135,32 @@ function syncFills(group: SVGGElement | null, fills: Fill[]): void {
     if (element === cursor) cursor = cursor.nextElementSibling;
     else group.insertBefore(element, cursor);
   }
+}
+
+/**
+ * The fills of a group as tiles. A group masked by the land carries that mask in its tiles, unless a filter has to
+ * work on the fills before the mask cuts them: the mask then stays on the group
+ */
+function describeFills(key: "landHeights" | "oceanHeights", group: Element, fills: Fill[]): SurfaceParams | null {
+  if (!fills.length) return null;
+  const { filter, mask } = styles.heightmap[key].attrs;
+  const isMasked = mask === "url(#land)" && !filter;
+  const levels = fills.filter(fill => !fill.isTerrace && fill.path !== undefined);
+  const ops: PaintOp[] = fills.map(({ fill, height, path, isTerrace }) => ({
+    fill,
+    ...(path !== undefined && { shape: getShapeId(height!) }),
+    ...(isTerrace && { dx: TERRACE_SHIFT[0], dy: TERRACE_SHIFT[1] })
+  }));
+  return {
+    group,
+    shapes: [
+      ...levels.map(({ height, path }): [string, string] => [getShapeId(height!), path!]),
+      ...(isMasked ? getLandShapes() : [])
+    ],
+    ops: isMasked ? [...ops, { mask: getLandCover("#000") }] : ops,
+    masked: isMasked,
+    drawShapes: target => syncFills(target, fills)
+  };
 }
 
 // the cell surface extended to the boundary pseudo-points the Delaunay triangles reference
@@ -131,8 +184,8 @@ export const drawHeightmap = (): void => {
   const ocean = select("#terrs").select<SVGGElement>("#oceanHeights");
   const land = select("#terrs").select<SVGGElement>("#landHeights");
 
-  ocean.selectAll("g").remove(); // contours and hachures: drawn again below
-  land.selectAll("g").remove();
+  ocean.selectAll(":scope > g:not(.tiles)").remove(); // contours and hachures: drawn again below
+  land.selectAll(":scope > g:not(.tiles)").remove();
 
   const { cells, vertices } = grid;
   const used = new Uint8Array(cells.i.length);
@@ -228,55 +281,31 @@ export const drawHeightmap = (): void => {
 
   // render paths
   const fills: Record<"ocean" | "land", Fill[]> = { ocean: [], land: [] };
-  const { width, height: graphHeight } = options.map.graph;
   for (const height of range(0, 101)) {
     const group = height < 20 ? fills.ocean : fills.land;
     const heightOptions = height < 20 ? oceanOptions : landOptions;
     const fillsVisible = height < 20 ? oceanFillsVisible : landFillsVisible;
     if (!fillsVisible) continue;
     const scheme = getColorScheme(heightOptions.scheme);
-    const base = (fill: string): Fill => ({
-      tag: "rect",
-      attrs: [
-        ["x", "0"],
-        ["y", "0"],
-        ["width", String(width)],
-        ["height", String(graphHeight)],
-        ["fill", fill]
-      ]
-    });
 
-    if (height === 0 && renderOceanCells) group.push(base(scheme(1))); // base ocean layer
-    if (height === 20) group.push(base(scheme(0.8))); // base land layer
+    if (height === 0 && renderOceanCells) group.push({ fill: scheme(1) }); // base ocean layer
+    if (height === 20) group.push({ fill: scheme(0.8) }); // base land layer
 
     const path = paths[height];
     if (path && path.length >= 10) {
       const terracing = heightOptions.terracing / 10 || 0;
-      const fillColor = getColor(height, scheme);
-
-      if (terracing) {
-        group.push({
-          tag: "path",
-          attrs: [
-            ["d", path],
-            ["transform", "translate(.7,1.4)"],
-            ["fill", color(fillColor)!.darker(terracing).toString()],
-            ["data-height", String(height)]
-          ]
-        });
-      }
-      group.push({
-        tag: "path",
-        attrs: [
-          ["d", path],
-          ["fill", fillColor],
-          ["data-height", String(height)]
-        ]
-      });
+      const fill = getColor(height, scheme);
+      if (terracing) group.push({ fill: color(fill)!.darker(terracing).toString(), height, path, isTerrace: true });
+      group.push({ fill, height, path });
     }
   }
-  syncFills(ocean.node(), fills.ocean);
-  syncFills(land.node(), fills.land);
+  for (const [key, group, groupFills] of [
+    ["oceanHeights", ocean.node(), fills.ocean],
+    ["landHeights", land.node(), fills.land]
+  ] as const) {
+    const isTiled = group && Tiles.show(key, "heightmap", () => describeFills(key, group, groupFills));
+    syncFills(group, isTiled ? [] : groupFills);
+  }
 
   let smoothedHeights: Float64Array | undefined; // shared by contours and hachures
   const getSmoothedHeights = () => (smoothedHeights ??= smoothContourHeights(cells.h, cells.c));

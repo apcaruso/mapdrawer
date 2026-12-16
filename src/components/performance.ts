@@ -1,15 +1,16 @@
-// Quality traded for speed: three independent settings, and the presets that name common combinations
+// Quality traded for speed: four independent settings, and the presets that name common combinations
 import { Layers } from "@/components/layers";
 import type { OptionsData } from "@/components/options-schema";
+import { TILED_LAYERS, Tiles } from "@/renderers/tiles/tiles";
 import { findEl } from "@/utils/nodeUtils";
 
 export type PerformanceSettings = OptionsData["app"]["performance"];
 export type PerformancePreset = keyof typeof PERFORMANCE_PRESETS;
 
 export const PERFORMANCE_PRESETS = {
-  quality: { shapeRendering: "geometricPrecision", stateHalos: true, viewportRedraw: "continuous" },
-  balance: { shapeRendering: "optimizeSpeed", stateHalos: false, viewportRedraw: "continuous" },
-  speed: { shapeRendering: "optimizeSpeed", stateHalos: false, viewportRedraw: "settled" }
+  quality: { shapeRendering: "geometricPrecision", stateHalos: true, viewportRedraw: "continuous", tiles: true },
+  balance: { shapeRendering: "optimizeSpeed", stateHalos: false, viewportRedraw: "continuous", tiles: true },
+  speed: { shapeRendering: "optimizeSpeed", stateHalos: false, viewportRedraw: "settled", tiles: true }
 } as const satisfies Record<string, PerformanceSettings>;
 
 /** The preset the settings amount to. Derived, never stored: a preset is a name for its values */
@@ -51,6 +52,7 @@ function change(write: (o: OptionsData) => void): void {
 export function applyPerformanceSettings(): void {
   const { shapeRendering, stateHalos } = options.app.performance;
   findEl("viewbox")?.setAttribute("shape-rendering", shapeRendering);
+  if (Tiles.isStale()) Layers.draw(...TILED_LAYERS);
 
   const halo = findEl("statesHalo");
   if (!halo) return;

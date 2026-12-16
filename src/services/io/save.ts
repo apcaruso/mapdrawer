@@ -5,6 +5,7 @@ import { Layers } from "@/components/layers";
 import { Notes } from "@/components/notes";
 import { tip } from "@/components/tooltips";
 import { GraphOverride } from "@/generators/graph-override";
+import { Tiles } from "@/renderers/tiles/tiles";
 import { getUsedFonts } from "@/services/fonts";
 import { savedMessage } from "@/services/platform";
 import { VERSION } from "@/services/versioning";
@@ -81,6 +82,8 @@ function prepareMapData(): string {
   cloneEl.setAttribute("width", String(options.map.graph.width));
   cloneEl.setAttribute("height", String(options.map.graph.height));
   cloneEl.querySelector("#viewbox")?.removeAttribute("transform");
+
+  Tiles.strip(cloneEl); // drawn again from the map data on load
 
   // relief icons are stored in pack.relief, the layer holds only the currently visible ones
   const cloneTerrain = cloneEl.querySelector("#terrain");

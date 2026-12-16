@@ -30,6 +30,14 @@ function write(...ids: StyleLayerId[]): void {
     if (!root) continue;
     writeNode(root, styles[id]);
   }
+  for (const listener of writeListeners) listener();
+}
+
+const writeListeners = new Set<() => void>();
+
+/** Follow the writes: for what shows a style somewhere other than the attributes of the layer */
+function onWrite(listener: () => void): void {
+  writeListeners.add(listener);
 }
 
 function apply(...ids: StyleLayerId[]): void {
@@ -62,7 +70,7 @@ type DeepReadonly<T> = T extends (...args: any[]) => any
     ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
     : T;
 
-export const Styles = { defaults: DEFAULT_STYLES, parse, set, write, apply };
+export const Styles = { defaults: DEFAULT_STYLES, parse, set, write, apply, onWrite };
 
 type StylesApi = typeof Styles;
 
