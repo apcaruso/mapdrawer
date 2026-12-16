@@ -10,6 +10,8 @@ export interface OceanOutline {
   rings: [number, number][][];
 }
 
+const RESTART = 4; // one vertex in this many kept ones starts the count of a ring again
+
 class OceanModule {
   /** read the distances the `layers` attribute asks for: a preset list or none */
   getLimits(outline: string): number[] {
@@ -35,9 +37,14 @@ class OceanModule {
       const chain = connectVertices(start, t);
       if (chain.length < 4) continue;
 
-      // keep every n-th point, n growing with the distance from the coast, but never drop a border vertex
+      // keep every n-th point, n growing with the distance from the coast, but never drop a border vertex. The count
+      // starts again at the vertices their number picks: an edit then moves the ring only as far as the next of them
       const relax = 1 + t * -2;
-      const relaxed = chain.filter((v, index) => !(index % relax) || vertices.c[v].some((c: number) => c >= pointsN));
+      let count = 0;
+      const relaxed = chain.filter(v => {
+        if (!(v % (relax * RESTART))) count = 0;
+        return !(count++ % relax) || vertices.c[v].some((c: number) => c >= pointsN);
+      });
       if (relaxed.length < 4) continue;
 
       const ring = clipPoly(
