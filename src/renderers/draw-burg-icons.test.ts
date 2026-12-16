@@ -210,3 +210,37 @@ test("viewport culling uses the shifted anchor position", () => {
   expect(document.getElementById("burg1")).not.toBeNull();
   expect(document.getElementById("anchor1")).toBeNull();
 });
+
+test("a redraw touches only the icons that come or go, and keeps them in the order of the burgs", () => {
+  pack.burgs.push({ ...pack.burgs[1], i: 2, x: 300 }, { ...pack.burgs[1], i: 3, x: 60 });
+  drawBurgIcons();
+  const [first, third] = [document.getElementById("burg1")!, document.getElementById("burg3")!];
+  const group = first.parentElement!;
+  expect(Array.from(group.children, icon => icon.id)).toEqual(["burg1", "burg3"]);
+
+  setViewportSize(300, 100);
+  ViewportLayers.renderNow();
+  expect(Array.from(group.children, icon => icon.id)).toEqual(["burg1", "burg2", "burg3"]);
+  expect(Array.from(group.children)).toEqual([first, document.getElementById("burg2"), third]);
+
+  const markup = document.getElementById("icons")!.innerHTML;
+  document.getElementById("burgIcons")!.replaceChildren();
+  drawBurgIcons();
+  expect(document.getElementById("icons")!.innerHTML).toBe(markup);
+
+  setViewportSize(100, 100);
+  ViewportLayers.renderNow();
+  expect(Array.from(document.querySelectorAll("#burgIcons use"), icon => icon.id)).toEqual(["burg1", "burg3"]);
+});
+
+test("an icon changed from outside is drawn anew, and so is one whose burg moved", () => {
+  drawBurgIcons();
+  document.getElementById("burg1")!.setAttribute("transform", "translate(5,5)");
+  drawBurgIcons();
+  expect(document.getElementById("burg1")!.hasAttribute("transform")).toBe(false);
+
+  pack.burgs[1].y = 20;
+  drawBurgIcons();
+  expect(document.querySelectorAll("#burgIcons use")).toHaveLength(1);
+  expect(document.getElementById("burg1")!.getAttribute("y")).toBe("20");
+});
