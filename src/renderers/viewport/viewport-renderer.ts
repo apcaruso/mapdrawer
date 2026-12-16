@@ -13,6 +13,7 @@ export interface ViewportRenderContext {
 interface ViewportLayer {
   id: string;
   render: (context: ViewportRenderContext) => void;
+  isRaster?: boolean; // on screen it shows images made in this session: a file needs it drawn as elements
 }
 
 export interface Box {
@@ -112,6 +113,12 @@ export class ViewportRenderer {
   renderTo(root: ParentNode): void {
     const bounds = { scale: 1, x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity };
     this.renderLayers({ root, bounds });
+  }
+
+  /** In a copy of the map as it is on screen, draw as elements the layers shown as images */
+  renderRasterTo(root: ParentNode): void {
+    const context = { root, bounds: this.getLiveContext().bounds };
+    for (const layer of this.layers.values()) if (layer.isRaster) layer.render(context);
   }
 
   getContext(): ViewportRenderContext {

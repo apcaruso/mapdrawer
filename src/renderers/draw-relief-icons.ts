@@ -9,7 +9,7 @@ interface ReliefSceneIcon {
 }
 
 const scene = new Scene<ReliefSceneIcon>();
-const layer = ViewportLayers.register({ id: "relief", render: reconcileRelief });
+const layer = ViewportLayers.register({ id: "relief", render: reconcileRelief, isRaster: true });
 let frameId: number | null = null;
 
 // On screen the icons are SVG images, a tile of the map each: thousands of symbol instances, each its own transform

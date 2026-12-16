@@ -272,7 +272,7 @@ async function getMapURL(type: string, config: GetMapURLOptions = {}): Promise<s
       ViewportLayers.renderTo(cloneEl);
 
       if (!noScaleBar) drawScaleBar(cloneEl, 1, options.map.graph.width, options.map.graph.height);
-    }
+    } else ViewportLayers.renderRasterTo(cloneEl);
 
     const isFirefox = navigator.userAgent.toLowerCase().indexOf("firefox") > -1;
     if (isFirefox && type === "mesh") clone.select("#oceanPattern").remove();
