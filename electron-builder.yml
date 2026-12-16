@@ -23,7 +23,7 @@ win:
       arch: [x64, arm64]
 linux:
   category: Graphics
-  maintainer: apcaruso <277714870+apcaruso@users.noreply.github.com>
+  maintainer: apcaruso
   synopsis: Draw and edit fantasy maps
   target:
     - target: AppImage
