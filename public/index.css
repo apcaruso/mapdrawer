@@ -85,7 +85,14 @@ iframe {
    with nothing drawn again. The hints stay on at rest, as putting one on draws everything once more */
 [data-smooth-zoom] #map,
 [data-smooth-zoom] #viewbox {
-  will-change: transform;
+  will-change: transform, opacity;
+}
+
+/* a layer hinted to move is kept as it was last drawn, whatever its scale since. For a frame after a zoom has landed
+   the hint is off, and the map is drawn sharp at its new scale; the other hint keeps the layers meanwhile */
+[data-smooth-zoom][data-zoom-landed] #map,
+[data-smooth-zoom][data-zoom-landed] #viewbox {
+  will-change: opacity;
 }
 
 /* the vignette fades out for a zoom in flight and back in on landing */

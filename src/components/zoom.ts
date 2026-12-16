@@ -28,6 +28,7 @@ let pendingScaleChange = false;
 let pendingPositionChange = false;
 let isViewChanged = false;
 let pictured: View | null = null; // the view the map on screen is drawn for, while a zoom in flight scales it
+let sharpenFrameId = 0;
 
 function onZoom(event: D3ZoomEvent<SVGSVGElement, unknown>): void {
   const { k, x, y } = event.transform;
@@ -79,8 +80,24 @@ function drawView(didScaleChange: boolean): void {
   );
   if (!didScaleChange) return;
 
+  sharpen();
   Layers.draw("scaleBar");
   if (options.map.labels.resizeOnZoom) applyLabelsZoomSize();
+}
+
+/**
+ * A browser keeps a layer hinted to move as it was last drawn, whatever its scale since: the map would stay as blurred
+ * as the picture of it was. The hint is off for the frame the map is drawn in, so that it is drawn at its new scale
+ */
+function sharpen(): void {
+  if (options.app.performance.zoom !== "smooth") return;
+  const root = document.documentElement;
+  root.setAttribute("data-zoom-landed", "");
+  cancelAnimationFrame(sharpenFrameId);
+  // two frames on: the first may be the one this is called before
+  sharpenFrameId = requestAnimationFrame(() => {
+    sharpenFrameId = requestAnimationFrame(() => root.removeAttribute("data-zoom-landed"));
+  });
 }
 
 /**

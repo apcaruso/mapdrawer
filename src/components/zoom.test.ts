@@ -133,6 +133,7 @@ describe("smooth zoom", () => {
 
   beforeEach(() => {
     el("map").insertAdjacentHTML("beforeend", `<g id="scaleBar"></g><g id="vignette"></g>`);
+    document.documentElement.removeAttribute("data-zoom-landed");
     options.app.performance.zoom = "smooth";
     setZoomExtent(1, 20);
     setTranslateExtent(0, 0, 1000, 600);
@@ -272,6 +273,34 @@ describe("smooth zoom", () => {
     expect(el("map").hasAttribute("style")).toBe(false);
   });
 
+  it("has the browser draw the map again at its new scale: the move hint is off for two frames after a landing", () => {
+    const isMarked = () => document.documentElement.hasAttribute("data-zoom-landed");
+    wheel(-500);
+    runFrame();
+    expect(isMarked()).toBe(false); // in flight nothing is drawn
+
+    landZoom();
+    expect(isMarked()).toBe(true);
+    runFrame();
+    expect(isMarked()).toBe(true);
+    runFrame();
+    expect(isMarked()).toBe(false);
+  });
+
+  it("leaves the hint alone on a pan", () => {
+    setMapZoom(2);
+    runFrame();
+    runFrame();
+    const mouse = (type: string, clientX: number, clientY: number) =>
+      Object.defineProperty(new MouseEvent(type, { clientX, clientY, bubbles: true }), "view", { value: window });
+    el("map").dispatchEvent(mouse("mousedown", 500, 300));
+    window.dispatchEvent(mouse("mousemove", 460, 280));
+    runFrame();
+
+    expect(document.documentElement.hasAttribute("data-zoom-landed")).toBe(false);
+    window.dispatchEvent(mouse("mouseup", 460, 280));
+  });
+
   it("draws every step when set to sharp", () => {
     options.app.performance.zoom = "sharp";
     wheel(-500);
@@ -279,6 +308,7 @@ describe("smooth zoom", () => {
 
     expect(el("viewbox").getAttribute("transform")).toBe("translate(-500 -300) scale(2)");
     expect(el("map").style.transform).toBe("");
+    expect(document.documentElement.hasAttribute("data-zoom-landed")).toBe(false);
   });
 });
 
