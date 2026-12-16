@@ -26,7 +26,7 @@
 | 7.1 — Correzioni dalla prova d'uso | ✅ | Disegnare le nazioni e cambiare vista. Vedi sotto |
 | 8 — Generatori come assistenti | ❌ scartato | Decisione dell'utente: è uno strumento per disegnare, la generazione non serve |
 | 9 — Rifinitura | in corso | Priorità: workflow fluido e nessun bug invalidante. Vedi sotto |
-| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 avviata: motore a tasselli, con mare, terre e altimetria. Vedi sotto |
+| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 avviata: motore a tasselli, con mare, terre e altimetria, e zoom fluido, che durante il gesto scala la mappa già disegnata. Vedi sotto |
 
 Lingua dell'interfaccia: **inglese**. Moduli nascosti: economia (beni, mercati, produzione, commercio), militare, journeys.
 
@@ -661,15 +661,96 @@ Zoom continuo di 2 secondi con la rotella, vista fisica. Fotogrammi mostrati e C
 - **Senza GPU non si vede il guadagno vero.** Qui il browser rasterizza con la CPU, e stirare immagini costa quasi
   quanto riempire tracciati. Con una GPU le immagini sono rettangoli già pronti: è lì che i tasselli devono
   rendere, e non è misurato.
-- **Tre layer non bastano.** Lo zoom con tutti i layer accesi resta com'era, finché non passano ai tasselli anche
-  stati, confini, fiumi, strade, laghi e costa.
+- **Tre layer non bastano.** Con lo zoom "Sharp" lo zoom con tutti i layer accesi resta com'era, finché non
+  passano ai tasselli anche stati, confini, fiumi, strade, laghi e costa. Lo zoom fluido, qui sotto, toglie il
+  ridisegno dal gesto; i tasselli servono ancora a rendere veloce l'atterraggio.
 - **Troppe immagini su schermi densi.** Ogni layer ha i suoi tasselli: a zoom profondo sono circa 100 immagini a
   densità 1 e 264 a densità 2 (Retina). Ognuna costa al thread principale quando entra. Rimedi: un solo tassello per più
   layer vicini, tasselli più grandi sugli schermi densi.
 - **Codifica PNG.** È la parte più lenta del worker. Non blocca la pagina, ma ritarda il dettaglio.
 - **Primo tratto che divide un'isola.** Le isole vengono rinumerate e la costa frastagliata di alcune cambia, come
   prima: si ridipingono 8–9 tasselli su 21 invece di 2.
-- **Durante uno zoom lungo la vista è sfocata** fino al prossimo aggiornamento (al più 400 ms).
+- **Durante uno zoom lungo la vista è sfocata** fino al prossimo aggiornamento (al più 400 ms). Con lo zoom
+  fluido, qui sotto, i tasselli nuovi entrano all'atterraggio.
+
+### Cosa fa lo Step 10, Fase 2: zoom fluido
+
+**Il problema.** A ogni fotogramma di uno zoom o di uno spostamento il browser ridisegnava tutta la mappa: sulla
+mappa politica da 50k celle circa mezzo secondo di rasterizzazione per fotogramma. I tasselli alleggeriscono tre
+layer, ma finché gli altri sono SVG il fotogramma resta lento.
+
+**Cosa cambia** (`src/components/zoom.ts`, `public/index.css`). Durante il gesto la mappa non viene più
+ridisegnata: il browser muove quella già disegnata, come un'immagine.
+- **Spostamento.** Il gruppo `#viewbox` è un livello a sé del compositore. Spostarlo non ridisegna nulla: il
+  browser disegna solo le strisce nuove che entrano nello schermo.
+- **Zoom.** Uno zoom in volo scala l'intero `#map` con una trasformazione CSS: la mappa resta quella disegnata per
+  la vista di partenza, ingrandita o rimpicciolita. Quando il gesto finisce (**atterraggio**) si scrive la vista
+  vera su `#viewbox`, si toglie la trasformazione e la mappa viene disegnata una volta, nitida.
+- **Quanto si stira.** Ingrandita oltre 4 volte l'immagine è troppo sfocata, e rimpicciolita oltre 2 i dintorni
+  da disegnare alla scala vecchia diventano troppi: in quei casi si atterra a metà volo e si riparte.
+- **Cosa resta fermo.** La barra della scala e la legenda stanno dentro `#map`: ricevono la trasformazione
+  inversa e non si muovono. La vignetta copre tutto lo schermo e tenerla ferma la farebbe ridisegnare a ogni
+  fotogramma: sfuma via durante il volo e torna all'atterraggio.
+- **Cosa aspetta l'atterraggio.** Barra della scala, dimensione delle etichette, icone ed etichette della vista
+  (`ViewportLayers`), tasselli nuovi. Ognuno farebbe ridisegnare la mappa a metà volo.
+- **Puntatore.** d3 legge la posizione del puntatore attraverso `#map`, che durante il volo è scalato: la sua
+  `getScreenCTM` toglie la scala, e il punto sotto il cursore resta fermo. Il resto dell'app legge la posizione
+  attraverso `#viewbox` e riceve già quella giusta.
+- **Rotella lenta.** Se un fotogramma dura più di 150 ms d3 considera finito il gesto mentre i passi della rotella
+  sono ancora in coda. L'atterraggio aspetta il fotogramma dopo: se arrivano altri passi il volo continua.
+- **Copie della mappa.** Salvataggio ed esportazioni atterrano prima di copiare (`landZoom`), così il file non
+  contiene mai la mappa scalata.
+- **Finestra della mappa più piccola della finestra del browser.** I dintorni resterebbero nascosti: gli zoom
+  indietro vengono disegnati a ogni passo, come prima.
+- **Opzione.** Options → Performance → "Zooming": Smooth (predefinito) o Sharp on every step, che è il
+  comportamento di prima, senza livelli.
+
+**Cosa ho imparato dal browser** (Chromium).
+- Un gruppo SVG reso livello (`will-change: transform`) si sposta gratis, ma viene ridisegnato a ogni cambio della
+  sua scala, anche con un'animazione del compositore. Solo l'elemento `svg` esterno si scala senza ridisegno.
+- Accendere o spegnere `will-change` o `overflow` ridisegna tutto una volta. Per questo restano sempre accesi, e
+  non solo durante il gesto.
+- Con `will-change` sull'`svg` la mappa torna comunque nitida all'atterraggio, perché cambia la scala del gruppo.
+
+**Misure** (stesso container: 4 core, Chromium headless, rasterizzazione software senza GPU, 1440×900). Rotella
+continua per 2 secondi, da scala 1 a 10 e ritorno, più 1,5 secondi dopo. Fotogrammi mostrati e CPU di
+rasterizzazione in tutto.
+
+| Gesto | Smooth | Sharp (com'era) |
+| --- | --- | --- |
+| Politica 50k, zoom avanti | 201 fotogrammi, 0,6–0,8 s | 23, 7,7 s, e a fine misura è ancora a scala 7 |
+| Politica 50k, zoom indietro | 111–138, 4,0–4,7 s | 26, 12,8 s, non ancora arrivato |
+| Fisica 50k, zoom avanti | 182, 1,8 s | 24, 9,3 s, ancora a scala 6 |
+| Fisica 50k, zoom indietro | 129, 5,2 s | 24, 10,1 s, non ancora arrivato |
+| Politica 10k, zoom avanti | 188, 1,6 s | 30, 7,9 s |
+| Politica 10k, zoom indietro | 169, 3,8 s | 30, 9,5 s |
+| Politica 50k, spostamento di 600 px a scala 4 | 182, 1,8 s | 57, 5,6 s |
+| Fisica 50k, stesso spostamento | 75–83, 5,6–5,8 s | 59, 5,9 s |
+
+- In volo i fotogrammi sono 60 al secondo: il costo che resta è quello degli atterraggi.
+- Lo zoom indietro guadagna meno: ogni dimezzamento atterra, e ogni atterraggio costa un disegno intero.
+- Lo spostamento sulla vista fisica guadagna poco. Lì ogni pezzo nuovo che entra nello schermo costa caro (23 ms
+  per un quadrato da 256 pixel a scala 4, contro 1–3 ms sulla politica) per l'ombra della costa e il rilievo.
+- Nei secondi dopo aver fissato una vista il lavoro in sottofondo è simile a prima: 0,6 s contro 1,8 sulla
+  politica, 2,7 contro 1,9 sulla fisica a scala 4.
+
+**Verifiche.**
+- A riposo l'immagine è la stessa con Smooth e con Sharp: su 1,3 milioni di pixel, al più 588 differiscono di più
+  di 24 livelli su 255 (il tratteggio delle rotte); gli altri di 1 o 2 livelli.
+- Durante il gesto il punto sotto il cursore non si sposta (0 pixel, misurato a ogni fotogramma).
+- Salvataggio durante un volo, passaggio a Sharp durante un volo, editor dell'altimetria, densità 2, finestra della
+  mappa ridotta e ripristinata, scenari dei tasselli: nessun errore, e a fine gesto non restano stili sulla mappa.
+- Test nuovi in `zoom.test.ts` (11) e `performance.test.ts`.
+
+**Limiti noti.**
+- **Sfocato in volo.** Fino a 4 volte in avanti, finché non ti fermi. Icone ed etichette della vista compaiono
+  all'atterraggio, non durante.
+- **L'atterraggio costa un disegno intero**, come un fotogramma di prima. Dopo un volo lungo si vede come una
+  breve attesa prima del nitido. Cala quando costa, rilievo, stati e fiumi passano ai tasselli.
+- **Misurato solo su Chromium e senza GPU.** Su Firefox e Safari il risultato a riposo è lo stesso per
+  costruzione, ma il guadagno non è verificato.
+- **Testo.** Dentro un livello il browser può disegnare le etichette senza il subpixel del testo (su Windows).
+- **Memoria.** Il browser tiene disegnati anche i dintorni della vista, entro il suo limite.
 
 ### Misure dopo lo Step 1
 

@@ -1,16 +1,19 @@
-// Quality traded for speed: four independent settings, and the presets that name common combinations
+// Quality traded for speed: five independent settings, and the presets that name common combinations
 import { Layers } from "@/components/layers";
 import type { OptionsData } from "@/components/options-schema";
+import { landZoom } from "@/components/zoom";
 import { TILED_LAYERS, Tiles } from "@/renderers/tiles/tiles";
 import { findEl } from "@/utils/nodeUtils";
 
 export type PerformanceSettings = OptionsData["app"]["performance"];
 export type PerformancePreset = keyof typeof PERFORMANCE_PRESETS;
 
+const SHARED = { tiles: true, zoom: "smooth" } as const; // no preset turns these off: they cost no quality at rest
+
 export const PERFORMANCE_PRESETS = {
-  quality: { shapeRendering: "geometricPrecision", stateHalos: true, viewportRedraw: "continuous", tiles: true },
-  balance: { shapeRendering: "optimizeSpeed", stateHalos: false, viewportRedraw: "continuous", tiles: true },
-  speed: { shapeRendering: "optimizeSpeed", stateHalos: false, viewportRedraw: "settled", tiles: true }
+  quality: { ...SHARED, shapeRendering: "geometricPrecision", stateHalos: true, viewportRedraw: "continuous" },
+  balance: { ...SHARED, shapeRendering: "optimizeSpeed", stateHalos: false, viewportRedraw: "continuous" },
+  speed: { ...SHARED, shapeRendering: "optimizeSpeed", stateHalos: false, viewportRedraw: "settled" }
 } as const satisfies Record<string, PerformanceSettings>;
 
 /** The preset the settings amount to. Derived, never stored: a preset is a name for its values */
@@ -50,8 +53,10 @@ function change(write: (o: OptionsData) => void): void {
 
 /** Put the settings onto the map on screen. `viewportRedraw` needs nothing: the zoom reads it live */
 export function applyPerformanceSettings(): void {
-  const { shapeRendering, stateHalos } = options.app.performance;
+  const { shapeRendering, stateHalos, zoom } = options.app.performance;
   findEl("viewbox")?.setAttribute("shape-rendering", shapeRendering);
+  document.documentElement.toggleAttribute("data-smooth-zoom", zoom === "smooth");
+  if (zoom !== "smooth") landZoom();
   if (Tiles.isStale()) Layers.draw(...TILED_LAYERS);
 
   const halo = findEl("statesHalo");

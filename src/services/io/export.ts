@@ -3,6 +3,7 @@ import { select } from "d3";
 import { Layers } from "@/components/layers";
 import { tip } from "@/components/tooltips";
 import { viewport } from "@/components/viewport";
+import { landZoom } from "@/components/zoom";
 import { renderEmblemDefinitions } from "@/renderers/draw-emblems";
 import { drawScaleBar } from "@/renderers/draw-scalebar";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
@@ -255,6 +256,7 @@ async function getMapURL(type: string, config: GetMapURLOptions = {}): Promise<s
     noVignette = false,
     fullMap = false
   } = config;
+  landZoom();
   const cloneEl = ensureEl("map").cloneNode(true) as SVGSVGElement;
   cloneEl.id = "fantasyMap";
   document.body.appendChild(cloneEl);

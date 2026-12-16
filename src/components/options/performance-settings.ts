@@ -62,6 +62,15 @@ const SETTINGS: Setting[] = [
       { value: "true", label: "As images" },
       { value: "false", label: "As shapes" }
     ]
+  },
+  {
+    key: "zoom",
+    label: "Zooming",
+    tip: "Smooth scales the map already on screen while you zoom and draws it sharp when you stop, and panning moves it without drawing: both stay fluid on big maps. Sharp draws the map on every step, the way it was before",
+    choices: [
+      { value: "smooth", label: "Smooth" },
+      { value: "sharp", label: "Sharp on every step" }
+    ]
   }
 ];
 

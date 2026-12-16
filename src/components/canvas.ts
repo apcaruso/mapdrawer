@@ -1,6 +1,6 @@
 import { select } from "d3";
 import { Layers } from "@/components/layers";
-import { setViewportSize, viewport } from "@/components/viewport";
+import { isWindowCovered, setViewportSize, viewport } from "@/components/viewport";
 import { constrainZoom, setTranslateExtent, setZoomExtent } from "@/components/zoom";
 import { fitLegendBox } from "@/renderers/draw-legend";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
@@ -43,6 +43,7 @@ export function applyZoomExtent(): void {
 export function setViewport(width: number, height: number): void {
   setViewportSize(width, height);
   select("#map").attr("width", viewport.width).attr("height", viewport.height);
+  document.documentElement.toggleAttribute("data-window-covered", isWindowCovered());
 
   setTranslateExtent(0, 0, options.map.graph.width, options.map.graph.height);
   applyZoomExtent();

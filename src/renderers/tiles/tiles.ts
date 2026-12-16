@@ -2,6 +2,7 @@
 // move images around, and an edit repaints the tiles it reaches. Each zoom level has its own tiles, twice as fine as
 // the one below; the whole map is kept at the base level, which shows wherever finer tiles are not painted yet
 import type { LayerId } from "@/components/layers";
+import { isMapPictured } from "@/components/viewport";
 import { Styles } from "@/generators/styles";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
 import { type Box, getBox, getChangedBox, intersects, pad, shift, union } from "./path-geometry";
@@ -99,6 +100,7 @@ let settleTimer = 0;
 let settleFrame = 0;
 let swapTimer = 0;
 let lastSwap = 0;
+let isSwapHeld = false; // ready tiles wait for a zoom in flight to land
 let loading = 0; // images on their way in
 let broken = false; // the workers failed: every layer is drawn as shapes from then on
 let drawnOn: boolean | null = null; // whether tiles were on at the last draw
@@ -358,6 +360,7 @@ function followScale(scale: number): boolean {
 /** The tiles each layer needs for the view, and the ones it can let go of */
 function update(): void {
   if (!surfaces.size) return;
+  if (isSwapHeld && !isMapPictured()) showReady();
   const { bounds } = ViewportLayers.getContext();
   const map: MapSize = { width: options.map.graph.width, height: options.map.graph.height };
   const everywhere = { x0: 0, y0: 0, x1: map.width, y1: map.height };
@@ -548,9 +551,18 @@ function scheduleSwap(): void {
   swapTimer = window.setTimeout(() => requestAnimationFrame(swap), wait);
 }
 
-/** each ready tile takes the place of what it replaces: nothing blinks, as the new image is loaded */
+/** show a batch, unless the map is a picture scaled by a zoom in flight: a new tile would have it all drawn again */
 function swap(): void {
-  [swapTimer, lastSwap] = [0, performance.now()];
+  swapTimer = 0;
+  isSwapHeld = isMapPictured();
+  if (isSwapHeld) return;
+  showReady();
+  update();
+}
+
+/** each ready tile takes the place of what it replaces: nothing blinks, as the new image is loaded */
+function showReady(): void {
+  [isSwapHeld, lastSwap] = [false, performance.now()];
   for (const surface of surfaces.values()) {
     for (const tile of surface.tiles.values()) {
       if (!tile.ready) continue;
@@ -561,7 +573,6 @@ function swap(): void {
       if (tile.pending === version) tile.pending = -1;
     }
   }
-  update();
 }
 
 ViewportLayers.register({

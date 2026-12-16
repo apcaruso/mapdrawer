@@ -660,6 +660,12 @@ reflow. **Minimising element count is the single biggest rendering lever.**
   the shapes — it describes them as outlines and fills, and draws them as SVG itself whenever
   `show` returns false (tiles off, a style tiles cannot paint, the heightmap editor) and for
   files. An edit repaints only the tiles the changed outline reaches.
+- **A zoom in flight draws nothing** (`components/zoom.ts`, option `performance.zoom`). `#viewbox`
+  is a compositor layer, so a pan moves it; a zoom scales the whole `#map` by a CSS transform, as a
+  picture of the view it was last drawn for, and the map is drawn once on landing. Whatever would
+  change the map meanwhile waits for the landing (`isMapPictured`): each change would draw it all
+  again. Code that copies `#map` calls `landZoom()` first. Read pointer positions through
+  `#viewbox`, or through `#map` for screen units: both stay right during a flight.
 
 ## Controllers (listeners & cleanup)
 

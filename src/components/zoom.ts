@@ -1,21 +1,33 @@
 import { type D3ZoomEvent, interpolateZoom, select, type ZoomView, zoom, zoomIdentity, zoomTransform } from "d3";
 import { Layers } from "@/components/layers";
-import { setViewportTransform, viewport } from "@/components/viewport";
+import { isWindowCovered, setMapPictured, setViewportTransform, viewport } from "@/components/viewport";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
 import { ensureEl, findEl } from "@/utils/nodeUtils";
 import { rn } from "@/utils/numberUtils";
 
 const DEFAULT_SCALE_EXTENT: [number, number] = [1, 20];
+// how far a picture of the map is scaled before the map is drawn again: up until it blurs, down while its
+// surroundings, which are drawn as fine as the picture, stay few
+const PICTURE_REACH = { in: 4, out: 2 };
 const zoomBehavior = zoom<SVGSVGElement, unknown>().scaleExtent(DEFAULT_SCALE_EXTENT).interpolate(constrainedFlight);
 
+interface View {
+  scale: number;
+  x: number;
+  y: number;
+}
+
 export function applyZoomBehavior(): void {
-  select<SVGSVGElement, unknown>("#map").call(zoomBehavior.on("zoom", onZoom).on("end", handleZoomEnd));
+  const map = select<SVGSVGElement, unknown>("#map").call(zoomBehavior.on("zoom", onZoom).on("end", handleZoomEnd));
+  keepPointerUnits(map.node());
 }
 
 let frameId: number | null = null;
+let landingFrameId: number | null = null;
 let pendingScaleChange = false;
 let pendingPositionChange = false;
 let isViewChanged = false;
+let pictured: View | null = null; // the view the map on screen is drawn for, while a zoom in flight scales it
 
 function onZoom(event: D3ZoomEvent<SVGSVGElement, unknown>): void {
   const { k, x, y } = event.transform;
@@ -24,6 +36,10 @@ function onZoom(event: D3ZoomEvent<SVGSVGElement, unknown>): void {
   const isPositionChanged = viewport.x !== x || viewport.y !== y;
   if (!isScaleChanged && !isPositionChanged) return;
   isViewChanged = true;
+  if (landingFrameId !== null) {
+    cancelAnimationFrame(landingFrameId);
+    landingFrameId = null;
+  }
 
   setViewportTransform(k, x, y);
 
@@ -38,41 +54,122 @@ function onZoom(event: D3ZoomEvent<SVGSVGElement, unknown>): void {
 }
 
 /** Per-frame view tracking. Keep this cheap */
-function handleZoomPerFrame(): void {
+function handleZoomPerFrame(isLanding = false): void {
   const didScaleChange = pendingScaleChange;
   const didPositionChange = pendingPositionChange;
   pendingScaleChange = false;
   pendingPositionChange = false;
-  if (!didScaleChange && !didPositionChange) return;
+  if (!didScaleChange && !didPositionChange && !(isLanding && pictured)) return;
 
-  ensureEl<SVGGElement>("viewbox").setAttribute(
-    "transform",
-    `translate(${viewport.x} ${viewport.y}) scale(${viewport.scale})`
-  );
-
-  if (didScaleChange) {
-    Layers.draw("scaleBar");
-
-    if (options.map.labels.resizeOnZoom) applyLabelsZoomSize();
-  }
+  if (isLanding || !scalePicture(didScaleChange)) drawView(didScaleChange || pictured !== null);
 
   if (didPositionChange) Layers.draw("coordinates");
 
   window.updateMinimap?.();
   redrawTracedImage();
-  if (options.app.performance.viewportRedraw === "continuous") ViewportLayers.schedule();
+  if (!pictured && options.app.performance.viewportRedraw === "continuous") ViewportLayers.schedule();
+}
+
+/** Draw the map for the view */
+function drawView(didScaleChange: boolean): void {
+  dropPicture();
+  ensureEl<SVGGElement>("viewbox").setAttribute(
+    "transform",
+    `translate(${viewport.x} ${viewport.y}) scale(${viewport.scale})`
+  );
+  if (!didScaleChange) return;
+
+  Layers.draw("scaleBar");
+  if (options.map.labels.resizeOnZoom) applyLabelsZoomSize();
+}
+
+/**
+ * A zoom in flight scales the map already on screen, as a picture: the browser moves it without drawing anything,
+ * and the map is drawn once, on landing. False when the map has to be drawn instead: a pan, which moves the map
+ * itself, or a picture scaled too far to be looked at
+ */
+function scalePicture(didScaleChange: boolean): boolean {
+  if (options.app.performance.zoom !== "smooth" || !(pictured || didScaleChange)) return false;
+  const drawn = pictured ?? readDrawnView();
+  const stretch = viewport.scale / drawn.scale;
+  const reachOut = isWindowCovered() ? PICTURE_REACH.out : 1; // a map window inside the browser's hides its surroundings
+  if (stretch > PICTURE_REACH.in || stretch < 1 / reachOut) return false;
+
+  const map = ensureEl<SVGSVGElement>("map");
+  pictured = drawn;
+  setMapPictured(true);
+
+  const [x, y] = [viewport.x - stretch * drawn.x, viewport.y - stretch * drawn.y];
+  map.style.transform = `translate(${x}px, ${y}px) scale(${stretch})`;
+  // what is not part of the map stays where it is on screen. The vignette fades out instead: it covers the screen,
+  // and holding it still would have it drawn on every frame
+  const held = { translate: `${-x / stretch}px ${-y / stretch}px`, scale: String(1 / stretch) };
+  for (const overlay of getOverlays(map))
+    Object.assign(overlay.style, overlay.id === "vignette" ? { opacity: "0" } : held);
+  return true;
+}
+
+function dropPicture(): void {
+  if (!pictured) return;
+  pictured = null;
+  setMapPictured(false);
+
+  const map = ensureEl<SVGSVGElement>("map");
+  for (const element of [map, ...getOverlays(map)]) {
+    for (const property of ["transform", "translate", "scale", "opacity"]) element.style.removeProperty(property);
+    if (!element.getAttribute("style")) element.removeAttribute("style");
+  }
+}
+
+const getOverlays = (map: SVGSVGElement) => map.querySelectorAll<SVGElement>(":scope > :not(defs, #viewbox)");
+
+/** The view the map on screen is drawn for: the transform written here, none on a map just loaded */
+function readDrawnView(): View {
+  const numbers =
+    findEl("viewbox")
+      ?.getAttribute("transform")
+      ?.match(/-?[\d.]+(?:e-?\d+)?/g) ?? [];
+  const [x = 0, y = 0, scale = 1] = numbers.map(Number);
+  return { scale, x, y };
+}
+
+/** d3 finds the pointer through the map element: the answer stays in screen units while the element is scaled */
+function keepPointerUnits(map: SVGSVGElement | null): void {
+  if (!map?.getScreenCTM) return;
+  map.getScreenCTM = () => {
+    const matrix = SVGSVGElement.prototype.getScreenCTM.call(map);
+    if (!pictured || !matrix) return matrix;
+    const stretch = viewport.scale / pictured.scale;
+    const unscaled = map.createSVGMatrix().scale(1 / stretch);
+    return matrix.multiply(unscaled.translate(stretch * pictured.x - viewport.x, stretch * pictured.y - viewport.y));
+  };
+}
+
+/** Draw the map for the view right now: a copy of the map must not catch it scaled */
+export function landZoom(): void {
+  if (pictured) drawView(true);
+}
+
+/**
+ * A gesture has ended. After the wheel, the landing of a flight waits for the next frame: steps held up by a slow
+ * frame reach the page there, after d3 has given the gesture up, and they keep the flight going
+ */
+function handleZoomEnd(event: D3ZoomEvent<SVGSVGElement, unknown>): void {
+  if (!isViewChanged) return;
+  if (pictured && event.sourceEvent?.type === "wheel") landingFrameId ??= requestAnimationFrame(land);
+  else land();
 }
 
 /** Rewrite map content once zoom gesture settles */
-function handleZoomEnd(): void {
-  if (!isViewChanged) return;
+function land(): void {
+  landingFrameId = null;
   isViewChanged = false;
 
   if (frameId !== null) {
     cancelAnimationFrame(frameId);
     frameId = null;
-    handleZoomPerFrame();
   }
+  handleZoomPerFrame(true);
 
   invokeActiveZooming();
 }

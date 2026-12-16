@@ -14,3 +14,16 @@ export function setViewportTransform(scale: number, x: number, y: number): void 
   viewport.x = x;
   viewport.y = y;
 }
+
+let isPictured = false;
+
+/** True while a zoom in flight scales the map on screen as a picture: what would change the map waits for the landing */
+export const isMapPictured = (): boolean => isPictured;
+
+export function setMapPictured(value: boolean): void {
+  isPictured = value;
+}
+
+/** Whether the map window covers the browser window: only then may the map show outside its own box */
+export const isWindowCovered = (): boolean =>
+  viewport.width >= window.innerWidth && viewport.height >= window.innerHeight;

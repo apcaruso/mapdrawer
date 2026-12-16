@@ -78,6 +78,25 @@ iframe {
   mask-clip: no-clip;
   fill-rule: evenodd;
   user-select: none;
+  transform-origin: 0 0;
+}
+
+/* the map is a layer of its own, and so is the svg: a pan moves the first and a zoom in flight scales the second,
+   with nothing drawn again. The hints stay on at rest, as putting one on draws everything once more */
+[data-smooth-zoom] #map,
+[data-smooth-zoom] #viewbox {
+  will-change: transform;
+}
+
+/* the vignette fades out for a zoom in flight and back in on landing */
+[data-smooth-zoom] #vignette {
+  will-change: opacity;
+  transition: opacity 0.2s;
+}
+
+/* a picture of the map scaled down shows what is around it */
+[data-smooth-zoom][data-window-covered] #map {
+  overflow: visible;
 }
 
 #canvas {

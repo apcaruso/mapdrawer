@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/components/layers", () => ({ Layers: { draw: vi.fn() } }));
 vi.mock("@/renderers/viewport/viewport-renderer", () => ({
@@ -7,10 +7,10 @@ vi.mock("@/renderers/viewport/viewport-renderer", () => ({
 }));
 
 import "@/generators/styles";
-import { setViewportSize, setViewportTransform, viewport } from "@/components/viewport";
+import { isMapPictured, setViewportSize, setViewportTransform, viewport } from "@/components/viewport";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
 import { rn } from "@/utils/numberUtils";
-import { applyZoomBehavior, setMapZoom, setTranslateExtent, setZoomExtent, zoomTo } from "./zoom";
+import { applyZoomBehavior, landZoom, setMapZoom, setTranslateExtent, setZoomExtent, zoomTo } from "./zoom";
 
 beforeEach(() => {
   document.body.innerHTML = /* html */ `
@@ -116,6 +116,169 @@ describe("viewport redraw during zoom", () => {
 
     expect(ViewportLayers.schedule).not.toHaveBeenCalled();
     expect(ViewportLayers.renderNow).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("smooth zoom", () => {
+  let frames: Map<number, FrameRequestCallback>;
+  const runFrame = () => {
+    const due = [...frames.values()];
+    frames.clear();
+    for (const callback of due) callback(0);
+  };
+  const el = (id: string) => document.getElementById(id) as HTMLElement;
+  const wheel = (deltaY: number) =>
+    el("map").dispatchEvent(new WheelEvent("wheel", { deltaY, clientX: 500, clientY: 300, bubbles: true }));
+  const endGesture = () => vi.advanceTimersByTime(200); // d3 gives a wheel gesture up after 150 ms without a step
+
+  beforeEach(() => {
+    el("map").insertAdjacentHTML("beforeend", `<g id="scaleBar"></g><g id="vignette"></g>`);
+    options.app.performance.zoom = "smooth";
+    setZoomExtent(1, 20);
+    setTranslateExtent(0, 0, 1000, 600);
+    vi.stubGlobal("innerWidth", 1000);
+    vi.stubGlobal("innerHeight", 600);
+
+    frames = new Map();
+    let ids = 0;
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.set(++ids, callback) && ids);
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); // the frames are run by hand
+  });
+
+  afterEach(() => {
+    endGesture();
+    runFrame();
+    landZoom();
+    vi.useRealTimers();
+  });
+
+  it("scales the map on screen while the zoom is in flight, and draws it on landing", () => {
+    wheel(-500); // twice as close, about the pointer
+    runFrame();
+
+    expect(el("viewbox").getAttribute("transform")).toBeNull();
+    expect(el("map").style.transform).toBe("translate(-500px, -300px) scale(2)");
+    expect(isMapPictured()).toBe(true);
+    expect(ViewportLayers.schedule).not.toHaveBeenCalled();
+    expect(ViewportLayers.renderNow).not.toHaveBeenCalled();
+
+    endGesture();
+    runFrame();
+
+    expect(el("viewbox").getAttribute("transform")).toBe("translate(-500 -300) scale(2)");
+    expect(el("map").hasAttribute("style")).toBe(false);
+    expect(isMapPictured()).toBe(false);
+    expect(ViewportLayers.renderNow).toHaveBeenCalledTimes(1);
+  });
+
+  it("measures the picture from the view the map was last drawn for", () => {
+    setMapZoom(2);
+    wheel(-500);
+    runFrame();
+
+    expect(el("viewbox").getAttribute("transform")).toBe("translate(-500 -300) scale(2)");
+    expect(el("map").style.transform).toBe("translate(-500px, -300px) scale(2)");
+  });
+
+  it("holds the scale bar where it is on screen and fades the vignette out", () => {
+    wheel(-500);
+    runFrame();
+
+    expect(el("scaleBar").style.translate).toBe("250px 150px");
+    expect(el("scaleBar").style.scale).toBe("0.5");
+    expect(el("vignette").style.opacity).toBe("0");
+
+    endGesture();
+    runFrame();
+
+    expect(el("scaleBar").hasAttribute("style")).toBe(false);
+    expect(el("vignette").hasAttribute("style")).toBe(false);
+  });
+
+  it("keeps the flight going when a wheel step reaches the page after the gesture was given up", () => {
+    wheel(-250);
+    runFrame();
+    endGesture();
+    wheel(-250);
+    runFrame();
+
+    expect(isMapPictured()).toBe(true);
+    expect(ViewportLayers.renderNow).not.toHaveBeenCalled();
+  });
+
+  it("lands at once when code sets the zoom before a flight has landed", () => {
+    wheel(-250);
+    runFrame();
+    endGesture();
+    setMapZoom(3);
+
+    expect(isMapPictured()).toBe(false);
+    expect(el("viewbox").getAttribute("transform")).toBe("translate(-1000 -600) scale(3)");
+    expect(ViewportLayers.renderNow).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws the map when the picture is stretched too far", () => {
+    wheel(-1100); // 4.6 times as close
+    runFrame();
+
+    expect(el("viewbox").getAttribute("transform")).toContain("scale(4.59");
+    expect(el("map").style.transform).toBe("");
+    expect(isMapPictured()).toBe(false);
+  });
+
+  it("draws the map again once it has shrunk to half the picture", () => {
+    setMapZoom(8);
+    wheel(400);
+    runFrame();
+    expect(isMapPictured()).toBe(true);
+
+    wheel(400);
+    runFrame();
+    expect(isMapPictured()).toBe(false);
+    expect(el("viewbox").getAttribute("transform")).toContain("scale(2.63");
+  });
+
+  it("draws every step out when the map window does not cover the browser window", () => {
+    vi.stubGlobal("innerWidth", 1200);
+    setMapZoom(4);
+    wheel(250);
+    runFrame();
+
+    expect(isMapPictured()).toBe(false);
+    expect(el("viewbox").getAttribute("transform")).toContain("scale(2.82");
+  });
+
+  it("moves the map itself on a pan", () => {
+    setMapZoom(2);
+    // d3 follows a drag on the window of the event, which jsdom does not let an event be made with
+    const mouse = (type: string, clientX: number, clientY: number) =>
+      Object.defineProperty(new MouseEvent(type, { clientX, clientY, bubbles: true }), "view", { value: window });
+    el("map").dispatchEvent(mouse("mousedown", 500, 300));
+    window.dispatchEvent(mouse("mousemove", 460, 280));
+    runFrame();
+
+    expect(el("viewbox").getAttribute("transform")).toBe("translate(-540 -320) scale(2)");
+    expect(el("map").style.transform).toBe("");
+    window.dispatchEvent(mouse("mouseup", 460, 280));
+  });
+
+  it("draws the map at once for a copy of it", () => {
+    wheel(-500);
+    runFrame();
+    landZoom();
+
+    expect(el("viewbox").getAttribute("transform")).toBe("translate(-500 -300) scale(2)");
+    expect(el("map").hasAttribute("style")).toBe(false);
+  });
+
+  it("draws every step when set to sharp", () => {
+    options.app.performance.zoom = "sharp";
+    wheel(-500);
+    runFrame();
+
+    expect(el("viewbox").getAttribute("transform")).toBe("translate(-500 -300) scale(2)");
+    expect(el("map").style.transform).toBe("");
   });
 });
 

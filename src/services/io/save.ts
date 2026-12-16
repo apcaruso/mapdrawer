@@ -4,6 +4,7 @@ import { closeDialogs } from "@/components/dialog/dialog-helpers";
 import { Layers } from "@/components/layers";
 import { Notes } from "@/components/notes";
 import { tip } from "@/components/tooltips";
+import { landZoom } from "@/components/zoom";
 import { GraphOverride } from "@/generators/graph-override";
 import { Tiles } from "@/renderers/tiles/tiles";
 import { getUsedFonts } from "@/services/fonts";
@@ -76,6 +77,7 @@ function prepareMapData(): string {
   const graphOverride = JSON.stringify(GraphOverride.state);
 
   // save svg
+  landZoom();
   const cloneEl = ensureEl("map").cloneNode(true) as SVGSVGElement;
 
   // reset transform values to default

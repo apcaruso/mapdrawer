@@ -48,6 +48,14 @@ describe("applying to the map", () => {
     expect(document.getElementById("viewbox")!.getAttribute("shape-rendering")).toBe("crispEdges");
   });
 
+  it("marks the page for the smooth zoom, which the stylesheet turns into layers", () => {
+    applyPerformanceSettings();
+    expect(document.documentElement.hasAttribute("data-smooth-zoom")).toBe(true);
+
+    setPerformanceSetting("zoom", "sharp");
+    expect(document.documentElement.hasAttribute("data-smooth-zoom")).toBe(false);
+  });
+
   it("draws the halos once they are wanted and none exist, and hides them otherwise", () => {
     const halo = document.getElementById("statesHalo")!;
 

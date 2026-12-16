@@ -185,7 +185,8 @@ export const optionsSchema = z.strictObject({
       shapeRendering: z.enum(["geometricPrecision", "auto", "optimizeSpeed", "crispEdges"]),
       stateHalos: z.boolean(),
       viewportRedraw: z.enum(["continuous", "settled"]),
-      tiles: z.boolean() // sea, land and heights shown as images painted off the main thread
+      tiles: z.boolean(), // sea, land and heights shown as images painted off the main thread
+      zoom: z.enum(["smooth", "sharp"]) // smooth scales the map on screen while a zoom is in flight, sharp draws each frame
     }),
     onLoad: z.enum(["blank", "random", "lastSaved"]), // what the app does with no map asked for
     zoomExtent: z.strictObject({ min: positive, max: positive }).refine(({ min, max }) => min <= max, {

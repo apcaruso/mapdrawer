@@ -94,7 +94,14 @@ class OptionsModel {
         emblems: { showAll: false, shape: "culture" },
         labels: { showAll: false },
         heightmapEditor: { renderOcean: false, showDrainage: false, allowErosion: true },
-        performance: { shapeRendering: "optimizeSpeed", stateHalos: false, viewportRedraw: "continuous", tiles: true }, // "balance"
+        // "balance"
+        performance: {
+          shapeRendering: "optimizeSpeed",
+          stateHalos: false,
+          viewportRedraw: "continuous",
+          tiles: true,
+          zoom: "smooth"
+        },
         onLoad: "lastSaved", // a drawing resumes where it was left; with nothing saved the map starts blank
         zoomExtent: { min: 1, max: 20 },
         viewport: null,
