@@ -29,7 +29,7 @@ export interface SurfaceParams {
   symbols?: Iterable<readonly [id: string, drawing: Drawing]>; // what the icons draw; the same object while it is
   ops: PaintOp[];
   masked?: boolean; // the tiles carry the mask of the group, which is taken off it meanwhile
-  hit?: "stroke"; // the shapes stay in the group, unseen, for the pointer to find: by their outline
+  hit?: "stroke" | "fill"; // the shapes stay in the group, unseen, for the pointer to find: by their outline or inside
   drawShapes?: (group: Element) => void; // the same picture as SVG shapes, for a file; not for shapes that stay
 }
 
@@ -84,7 +84,7 @@ interface PoolWorker {
 }
 
 /** the layers shown as tiles: drawn again when tiles are turned on or off */
-export const TILED_LAYERS: LayerId[] = ["ocean", "landmass", "heightmap", "coastline", "borders", "relief"];
+export const TILED_LAYERS: LayerId[] = ["ocean", "landmass", "heightmap", "coastline", "borders", "relief", "rivers"];
 
 const TILE_MARKS = ["data-tiles", "data-tiles-hit"]; // what a group shown as tiles is told by
 const BASE_LEVEL = 0;
@@ -541,6 +541,7 @@ function receive(entry: PoolWorker, { job, url, error }: TileReply): void {
     Object.assign(tile, { shown: error ? version : tile.shown, pending: -1 });
   } else present(surface, tile, url, version);
   pump();
+  if (!isBusy()) scheduleSwap(); // the last one of a batch held out of sight
 }
 
 const isLive = (surface: Surface, tile: TileState): boolean =>
@@ -571,6 +572,7 @@ function present(surface: Surface, tile: TileState, url: string | null, version:
     if (isCurrent && loaded) return setReady(image, url);
     discardImage({ image, url });
     if (isCurrent) Object.assign(tile, { shown: version, pending: -1 });
+    if (!isBusy()) scheduleSwap();
   };
   image.addEventListener("load", () => finish(true), { once: true });
   image.addEventListener("error", () => finish(false), { once: true });
@@ -583,20 +585,34 @@ function discardImage({ image, url }: { image: SVGImageElement | null; url: stri
   if (url) URL.revokeObjectURL(url);
 }
 
+/** whether tiles are on their way */
+const isBusy = (): boolean => loading > 0 || (pool?.some(entry => entry.job) ?? false);
+
 /** show the ready tiles: at once when nothing else is on its way, otherwise a batch at a time */
 function scheduleSwap(): void {
-  const isBusy = loading > 0 || (pool?.some(entry => entry.job) ?? false);
-  const wait = isBusy ? Math.max(0, SWAP_INTERVAL_MS - (performance.now() - lastSwap)) : 0;
+  const wait = isBusy() ? Math.max(0, SWAP_INTERVAL_MS - (performance.now() - lastSwap)) : 0;
   if (swapTimer && wait) return; // the batch on its way takes this one along
   clearTimeout(swapTimer);
   swapTimer = window.setTimeout(() => requestAnimationFrame(swap), wait);
 }
 
-/** show a batch, unless the map is a picture scaled by a zoom in flight: a new tile would have it all drawn again */
+/** whether a tile that is ready would show in the view: the ones painted ahead of a pan would not */
+function isReadyInSight(): boolean {
+  const view = ViewportLayers.getVisibleBounds();
+  for (const surface of surfaces.values()) {
+    for (const tile of surface.tiles.values()) if (tile.ready && intersects(tile.box, view)) return true;
+  }
+  return false;
+}
+
+/**
+ * Show a batch. Not while the map is a picture scaled by a zoom in flight: a new tile would have it all drawn again.
+ * And a batch out of sight waits for the rest of its tiles: each batch has the browser draw the view again
+ */
 function swap(): void {
   swapTimer = 0;
   isSwapHeld = isMapPictured();
-  if (isSwapHeld) return;
+  if (isSwapHeld || (isBusy() && !isReadyInSight())) return;
   showReady();
   update();
 }

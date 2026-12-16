@@ -1,11 +1,35 @@
 // @vitest-environment jsdom
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { setViewportSize, setViewportTransform } from "@/components/viewport";
 import type { River } from "@/generators/river-generator";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
 
-const mocks = vi.hoisted(() => ({ layerOn: true }));
+const mocks = vi.hoisted(() => ({
+  layerOn: true,
+  tiled: false, // whether the tile engine takes the layer
+  settled: true,
+  describe: null as null | (() => SurfaceParams | null)
+}));
 vi.mock("@/components/layers", () => ({ Layers: { isOn: () => mocks.layerOn } }));
+vi.mock("@/renderers/draw-landmass", () => ({
+  getLandShapes: () => [["feature:1", "M0,0H9V9Z"]],
+  getLandCover: (fill: string) => [{ shape: "feature:1", fill }]
+}));
+vi.mock("@/renderers/tiles/tiles", () => ({
+  Tiles: {
+    show: (_id: string, _layer: string, describe: () => SurfaceParams | null) => {
+      mocks.describe = describe;
+      const params = mocks.tiled ? describe() : null;
+      if (params && !params.group.querySelector(".tiles")) params.group.insertAdjacentHTML("beforeend", TILES);
+      return params !== null;
+    },
+    hide: () => document.querySelector("#rivers > .tiles")?.remove(),
+    isSettled: () => mocks.settled
+  }
+}));
+
+import "@/generators/styles";
+import type { SurfaceParams } from "@/renderers/tiles/tiles";
 
 import {
   drawRivers,
@@ -15,6 +39,8 @@ import {
   setEditedRiver,
   toggleBasinHighlight
 } from "./draw-rivers";
+
+const TILES = '<g class="tiles"></g>';
 
 function river(i: number, x: number, basin = i): River {
   const points: [number, number][] = [
@@ -38,7 +64,9 @@ const getRiverPath = vi.fn(
 );
 
 beforeEach(() => {
-  mocks.layerOn = true;
+  Object.assign(mocks, { layerOn: true, tiled: false, settled: true, describe: null });
+  styles.rivers.attrs.fill = "#5d97bb";
+  styles.rivers.attrs.filter = null;
   document.body.innerHTML = '<svg id="map"><g id="rivers"></g></svg>';
   globalThis.pack = { rivers: [river(1, 0), river(2, 500)] } as never;
   globalThis.Rivers = { addMeandering, getRiverPath, getOffset: () => 1 } as never;
@@ -47,6 +75,8 @@ beforeEach(() => {
   setViewportTransform(1, 0, 0);
   setEditedRiver(null);
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 test("panning culls rivers and reuses the elements already materialized", () => {
   drawRivers();
@@ -157,4 +187,80 @@ test("rivers with mismatched points fall back to the cell course", () => {
   pack.rivers = [{ ...river(1, 0), points: [[0, 0]] } as River];
   drawRivers();
   expect(addMeandering).toHaveBeenCalledWith([1, 2, 3], undefined);
+});
+
+test("the tiles are told every river, as a fill the land mask cuts, and the shapes in view stay for the pointer", () => {
+  mocks.tiled = true;
+  drawRivers();
+
+  const params = mocks.describe!()!;
+  expect(Array.from(params.shapes, ([id]) => id)).toEqual(["river1", "river2", "feature:1"]);
+  expect(params.ops).toEqual([
+    { shape: "river1", fill: "#5d97bb", rule: "nonzero" },
+    { shape: "river2", fill: "#5d97bb", rule: "nonzero" },
+    { mask: [{ shape: "feature:1", fill: "#000" }] }
+  ]);
+  expect(params).toMatchObject({ masked: true, hit: "fill" });
+  expect(Array.from(document.getElementById("rivers")!.children, child => child.id || child.tagName)).toEqual([
+    "g",
+    "river1"
+  ]);
+
+  toggleBasinHighlight();
+  expect(mocks.describe!()!.ops.slice(0, 2)).toMatchObject([{ fill: "#1f77b4" }, { fill: "#ff7f0e" }]);
+  toggleBasinHighlight();
+});
+
+test("the tiles of the layer stay through a pan and a redraw, under the shapes", () => {
+  mocks.tiled = true;
+  drawRivers();
+  const tiles = document.querySelector("#rivers > .tiles");
+
+  setViewportTransform(1, -500, 0);
+  ViewportLayers.renderNow();
+  drawRivers();
+  expect(document.querySelector("#rivers > .tiles")).toBe(tiles);
+  expect(document.getElementById("rivers")!.firstElementChild).toBe(tiles);
+  expect(document.querySelectorAll("#rivers > path")).toHaveLength(1);
+
+  removeRivers();
+  expect(document.getElementById("rivers")!.childElementCount).toBe(0);
+});
+
+test("a river with a filter on is left to the shapes", () => {
+  mocks.tiled = true;
+  styles.rivers.attrs.filter = "url(#blur3)";
+  drawRivers();
+  expect(mocks.describe!()).toBeNull();
+  expect(document.querySelector("#rivers > .tiles")).toBeNull();
+});
+
+test("the river being edited is a shape over the tiles, which leave it out until the edit ends", () => {
+  vi.stubGlobal("requestAnimationFrame", vi.fn());
+  const runFrame = () =>
+    vi
+      .mocked(requestAnimationFrame)
+      .mock.calls.splice(0)
+      .forEach(([callback]) => void callback(0));
+  const getTiled = () => Array.from(mocks.describe!()!.shapes, ([id]) => id);
+  mocks.tiled = true;
+  drawRivers();
+
+  setEditedRiver(1);
+  expect(getTiled()).toEqual(["river2", "feature:1"]);
+  expect(document.getElementById("river1")!.hasAttribute("data-shaped")).toBe(true);
+
+  const clone = document.getElementById("map")!.cloneNode(true) as SVGSVGElement;
+  ViewportLayers.renderTo(clone);
+  expect(clone.querySelector("[data-shaped]")).toBeNull(); // a file tells nothing of the editing
+
+  mocks.settled = false; // the tiles have the river back, but do not show it yet
+  setEditedRiver(null);
+  expect(getTiled()).toEqual(["river1", "river2", "feature:1"]);
+  runFrame();
+  expect(document.getElementById("river1")!.hasAttribute("data-shaped")).toBe(true);
+
+  mocks.settled = true;
+  runFrame();
+  expect(document.getElementById("river1")!.hasAttribute("data-shaped")).toBe(false);
 });

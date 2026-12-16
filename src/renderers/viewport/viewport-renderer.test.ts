@@ -66,6 +66,23 @@ describe("reconciling what is in view", () => {
     expect(drawn[1]).toMatchObject({ y0: 562.5, y1: 962.5 }); // 40 pixels more below
   });
 
+  it("tells what it was drawn for, with what a pan was given ahead, to whoever draws in between", () => {
+    const layer = renderer.register({ id: "late", render: ({ bounds }) => drawn.push({ ...bounds }) });
+    pan(50);
+    pan(100); // inside the lead: nothing is drawn again
+    expect(renderer.getContext().bounds).toEqual({ scale: 2, x0: 985, y0: 560, x1: 1765, y1: 940 });
+
+    layer.render();
+    expect(drawn.at(-1)).toEqual(renderer.getContext().bounds);
+
+    Object.assign(view, { scale: 3 }); // a zoom in flight: what was drawn is for another scale
+    expect(renderer.getContext().bounds.scale).toBe(3);
+    expect(renderer.getContext().bounds.x1 - renderer.getContext().bounds.x0).toBeCloseTo((1000 + 160) / 3);
+
+    Object.assign(view, { scale: 2, x: -8000 }); // a jump away from what was drawn
+    expect(renderer.getContext().bounds).toMatchObject({ x0: 3960, x1: 4540 });
+  });
+
   it("reaches no further for a change of scale, nor when asked to draw at once", () => {
     Object.assign(view, { scale: 3, x: -3050, y: -1800 });
     renderer.schedule();

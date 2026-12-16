@@ -90,7 +90,7 @@ export class ViewportRenderer {
     this.layers.set(layer.id, layer);
     return {
       render: () => {
-        if (this.layers.get(layer.id) === layer) layer.render(this.getLiveContext());
+        if (this.layers.get(layer.id) === layer) layer.render(this.getContext());
       },
       unregister: () => {
         if (this.layers.get(layer.id) === layer) this.layers.delete(layer.id);
@@ -147,8 +147,17 @@ export class ViewportRenderer {
     for (const layer of this.layers.values()) if (layer.isRaster) layer.render(context);
   }
 
+  /** The view with its margin, and what a pan in progress was given ahead of it */
   getContext(): ViewportRenderContext {
-    return this.getLiveContext();
+    const context = this.getLiveContext();
+    const { bounds } = context;
+    const led = this.materializedBounds;
+    if (led?.scale !== bounds.scale || !boundsIntersect(led, bounds)) return context;
+    bounds.x0 = Math.min(bounds.x0, led.x0);
+    bounds.y0 = Math.min(bounds.y0, led.y0);
+    bounds.x1 = Math.max(bounds.x1, led.x1);
+    bounds.y1 = Math.max(bounds.y1, led.y1);
+    return context;
   }
 
   getVisibleBounds(): ViewportBounds {

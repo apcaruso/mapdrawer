@@ -9,6 +9,7 @@ export interface FillOp {
   fill: string;
   alpha?: number;
   cut?: boolean;
+  rule?: CanvasFillRule; // evenodd unless told
   dx?: number;
   dy?: number;
 }
@@ -146,9 +147,9 @@ function paintFill(canvas: Canvas2D, op: FillOp, box: Box, painter: Painter): bo
   if (!path) canvas.fillRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
   else if (dx || dy) {
     canvas.translate(dx, dy);
-    canvas.fill(path, "evenodd");
+    canvas.fill(path, op.rule ?? "evenodd");
     canvas.translate(-dx, -dy);
-  } else canvas.fill(path, "evenodd");
+  } else canvas.fill(path, op.rule ?? "evenodd");
   return true;
 }
 

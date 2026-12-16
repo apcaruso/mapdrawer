@@ -1,5 +1,8 @@
 import { Layers } from "@/components/layers";
 import type { River } from "@/generators/river-generator";
+import { getLandCover, getLandShapes } from "@/renderers/draw-landmass";
+import type { PaintOp } from "@/renderers/tiles/tile-painter";
+import { type SurfaceParams, Tiles } from "@/renderers/tiles/tiles";
 import {
   boundsIntersect,
   Scene,
@@ -21,7 +24,10 @@ const scene = new Scene<RiverShape>();
 const layer = ViewportLayers.register({ id: "rivers", render: reconcileRivers });
 const rendered = new WeakMap<Element, { shape: RiverShape; fill: string | null }>();
 
+const SURFACE = "rivers";
+
 let editedRiverId: string | null = null; // edited river is rendered even when off-screen
+let shapedId: string | null = null; // the river shown as a shape over the tiles: the edited one, which they leave out
 let basinColors: Map<string, string> | null = null;
 
 export function drawRivers(): void {
@@ -33,12 +39,14 @@ export function drawRivers(): void {
   }
   scene.replace(shapes);
   if (basinColors) basinColors = getBasinColors();
+  tile();
   layer.render();
   TIME && console.timeEnd("drawRivers");
 }
 
 /** Drop the paths and the scene behind them: a hidden layer must not keep a map's worth of geometry */
 export function removeRivers(): void {
+  Tiles.hide(SURFACE);
   scene.invalidate();
   document.getElementById("rivers")?.replaceChildren();
 }
@@ -48,11 +56,23 @@ export function redrawRiver(river: River): void {
   const shape = buildShape(river);
   if (!shape || !scene.valid) return;
   scene.set(shape);
+  if (shape.id !== editedRiverId) tile();
   layer.render();
 }
 
 export function setEditedRiver(riverId: number | null): void {
   editedRiverId = riverId === null ? null : `river${riverId}`;
+  if (editedRiverId) shapedId = editedRiverId;
+  tile();
+  layer.render();
+  handBack();
+}
+
+/** The river last edited stays a shape until the tiles show it again: it would be gone meanwhile */
+function handBack(): void {
+  if (editedRiverId || !shapedId) return;
+  if (!Tiles.isSettled()) return void requestAnimationFrame(handBack);
+  shapedId = null;
   layer.render();
 }
 
@@ -64,6 +84,7 @@ export function getRiverBox(riverId: number): DOMRect | null {
 
 export function toggleBasinHighlight(): boolean {
   basinColors = basinColors ? null : getBasinColors();
+  tile();
   layer.render();
   return basinColors !== null;
 }
@@ -125,6 +146,30 @@ function buildShape(river: River): RiverShape | null {
   return { id: `river${i}`, path, x0: x0 - halfWidth, y0: y0 - halfWidth, x1: x1 + halfWidth, y1: y1 + halfWidth };
 }
 
+/** Show the rivers as tiles where they can be. The tiles go under the shapes: a river left a shape shows over them */
+function tile(): void {
+  const group = document.getElementById("rivers");
+  if (!group || !scene.valid || !Layers.isOn("rivers")) return;
+  if (!Tiles.show(SURFACE, "rivers", () => describeRivers(group))) return;
+  const tiles = group.querySelector(":scope > .tiles");
+  if (tiles && tiles !== group.firstElementChild) group.prepend(tiles);
+}
+
+/** the rivers as fills cut by the land mask, which the tiles carry; a filter has to work on them before the mask cuts */
+function describeRivers(group: Element): SurfaceParams | null {
+  if (!scene.valid || styles.rivers.attrs.filter) return null;
+  const fill = styles.rivers.attrs.fill ?? getComputedStyle(group).fill;
+  const tiled = Array.from(scene.values()).filter(shape => shape.id !== editedRiverId);
+  const ops: PaintOp[] = tiled.map(({ id }) => ({ shape: id, fill: basinColors?.get(id) ?? fill, rule: "nonzero" }));
+  return {
+    group,
+    shapes: [...tiled.map(({ id, path }): [string, string] => [id, path]), ...getLandShapes()],
+    ops: [...ops, { mask: getLandCover("#000") }],
+    masked: true,
+    hit: "fill"
+  };
+}
+
 function reconcileRivers({ root, bounds }: ViewportRenderContext): void {
   if (!scene.valid || !Layers.isOn("rivers")) return;
   const container = root.querySelector<SVGGElement>("#rivers");
@@ -137,8 +182,9 @@ function reconcileRivers({ root, bounds }: ViewportRenderContext): void {
   const visibleIds = new Set(visible.map(shape => shape.id));
 
   const elements = new Map<string, Element>();
-  for (const child of Array.from(container.children)) {
-    if (visibleIds.has(child.id)) elements.set(child.id, child);
+  for (const child of container.querySelectorAll(":scope > path")) {
+    if (visibleIds.has(child.id))
+      elements.set(child.id, child); // the tiles of the layer stay
     else child.remove();
   }
 
@@ -157,6 +203,7 @@ function reconcileRivers({ root, bounds }: ViewportRenderContext): void {
       if (fill) element.setAttribute("fill", fill);
       else element.removeAttribute("fill");
     }
+    element.toggleAttribute("data-shaped", root === document && shape.id === shapedId);
     rendered.set(element, { shape, fill });
   }
 }

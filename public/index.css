@@ -189,6 +189,7 @@ a {
 
 /* tiles are painted with the mask of their layer in them */
 #landmass[data-tiles="masked"],
+#rivers[data-tiles="masked"],
 [data-tiles="masked"] {
   mask: none;
 }
@@ -200,6 +201,20 @@ a {
 
 [data-tiles-hit="stroke"] > :not(.tiles) {
   pointer-events: stroke;
+}
+
+[data-tiles-hit="fill"] > :not(.tiles) {
+  pointer-events: fill;
+}
+
+/* a river shown over its tiles: the one being edited, and the outline of one pointed at in a list */
+#rivers[data-tiles-hit] > path:is([data-shaped], [stroke]) {
+  visibility: visible;
+  mask: url(#land);
+}
+
+#rivers[data-tiles-hit] > path[stroke]:not([data-shaped]) {
+  fill: none;
 }
 
 #lakes {

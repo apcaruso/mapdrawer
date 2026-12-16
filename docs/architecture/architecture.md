@@ -655,7 +655,7 @@ reflow. **Minimising element count is the single biggest rendering lever.**
 - **Round coordinates** (`rn`) in path data — shorter strings parse and paint faster and
   shrink saved SVG.
 - **Big shapes as tiles.** A layer of large fills, long lines or many icons (sea, land, heights,
-  coastline, borders, relief) hands them to `Tiles.show` (`renderers/tiles/`): workers paint them
+  coastline, borders, relief, rivers) hands them to `Tiles.show` (`renderers/tiles/`): workers paint them
   as images, a level per zoom, shown inside the layer's own group, so order, opacity and filters
   stay as they are. The renderer still owns the shapes — it describes them as outlines with fills
   or lines, or as a list of icons with the drawings of their symbols (`readSymbol`), and draws
@@ -682,7 +682,11 @@ reflow. **Minimising element count is the single biggest rendering lever.**
 - **A pan changes the page as seldom as it can.** Each change under `#viewbox` has the browser
   draw much of that layer again, whatever its size. So the per-view layers
   (`renderers/viewport/`) reach further ahead of a pan, along its way, and go back to their
-  margin when it lands. Prefer one larger change to several small ones during a gesture.
+  margin when it lands; the tiles are asked for the same bounds (`ViewportLayers.getContext`).
+  Prefer one larger change to several small ones during a gesture.
+- **A reconcile touches only what comes or goes.** An element that stays keeps its element: one
+  written again is drawn again. And a group with a mask or a filter is drawn again whole when a
+  child comes or goes, as its box changes: such a layer goes to tiles, which carry the mask.
 
 ## Controllers (listeners & cleanup)
 

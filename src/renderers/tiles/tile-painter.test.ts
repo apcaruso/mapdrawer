@@ -35,9 +35,9 @@ function createPainter(shapes: Record<string, Record<string, Box>>) {
       translate: (x: number, y: number) => write(`move ${x} ${y}`),
       fillRect: (x: number, y: number, width: number, height: number) =>
         write(`rect ${x} ${y} ${width} ${height} ${canvas.fillStyle}`),
-      fill: (path: FakePath) =>
+      fill: (path: FakePath, rule: CanvasFillRule) =>
         write(
-          `fill ${path.names.join("+")} ${canvas.fillStyle} ${canvas.globalAlpha} ${canvas.globalCompositeOperation}`
+          `fill ${path.names.join("+")} ${canvas.fillStyle} ${canvas.globalAlpha} ${canvas.globalCompositeOperation}${rule === "evenodd" ? "" : ` ${rule}`}`
         ),
       drawImage: (source: { id: number }) => write(`draw ${source.id} ${canvas.globalCompositeOperation}`),
       setLineDash: (dash: number[]) => write(`dash ${dash.join(" ")}`),
@@ -101,6 +101,12 @@ describe("paintTile", () => {
     ];
     paintTile(ops, tile, map, painter);
     expect(log.slice(2)).toEqual(["1: fill near #eee 0.5 source-over", "1: fill near #000 1 destination-out"]);
+  });
+
+  it("fills an outline that crosses itself whole when told to", () => {
+    const { painter, log } = createPainter({ river: { near } });
+    paintTile([{ shape: "river", fill: "#00f", rule: "nonzero" }], tile, map, painter);
+    expect(log.slice(2)).toEqual(["1: fill near #00f 1 source-over nonzero"]);
   });
 
   it("fills the whole tile for a fill with no shape, and moves a shifted one", () => {
