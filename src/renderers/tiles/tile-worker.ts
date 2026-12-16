@@ -1,10 +1,17 @@
 // A worker of the tile engine: it keeps the shapes and surfaces it is sent and paints the tiles it is asked for
+import { type IconList, isIconList } from "./icon-list";
+import { createIconPainter } from "./icon-painter";
 import { type Box, getLineIn, getRings, intersects, type Ring } from "./path-geometry";
+import type { Drawing } from "./symbol-drawing";
 import type { MapSize, Tile } from "./tile-grid";
 import { type Canvas2D, type Outline, type PaintOp, paintTile } from "./tile-painter";
 
+/** what an op names: an outline as path data, or icons at their places */
+export type Shape = string | IconList;
+
 export type TileMessage =
-  | { type: "shapes"; shapes: [id: string, d: string | null][] } // null: the shape is gone
+  | { type: "shapes"; shapes: [id: string, shape: Shape | null][] } // null: the shape is gone
+  | { type: "symbols"; symbols: [id: string, drawing: Drawing][] }
   | { type: "surface"; id: string; ops: PaintOp[] | null }
   | { type: "paint"; job: number; surface: string; tile: Tile; map: MapSize };
 
@@ -18,15 +25,17 @@ interface RingOutline extends Outline {
   ring?: Ring; // none for a path that cannot be split
 }
 
-const shapes = new Map<string, { d: string; outlines?: RingOutline[] }>();
+const shapes = new Map<string, { d: Shape; outlines?: RingOutline[] }>();
+const symbols = new Map<string, Drawing>();
 const surfaces = new Map<string, PaintOp[]>();
 
 /** the outlines of a shape, made when a tile first needs them. A path that cannot be split is one outline everywhere */
 function getOutlines(id: string): RingOutline[] {
   const shape = shapes.get(id);
-  if (!shape) return [];
-  shape.outlines ??= getRings(shape.d)?.map(ring => ({ box: ring.box, path: new Path2D(ring.d), ring })) ?? [
-    { box: { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity }, path: new Path2D(shape.d) }
+  const d = shape?.d;
+  if (!shape || typeof d !== "string") return [];
+  shape.outlines ??= getRings(d)?.map(ring => ({ box: ring.box, path: new Path2D(ring.d), ring })) ?? [
+    { box: { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity }, path: new Path2D(d) }
   ];
   return shape.outlines;
 }
@@ -48,10 +57,18 @@ function getLine(id: string, box: Box, isDashed: boolean): Path2D | null {
 const createCanvas = (size: number): Canvas2D =>
   new OffscreenCanvas(size, size).getContext("2d", { willReadFrequently: true })!;
 
+const icons = createIconPainter({ getDrawing: id => symbols.get(id), createPath: d => new Path2D(d), createCanvas });
+
+function paintIcons(canvas: Canvas2D, id: string, box: Box, density: number): boolean {
+  const list = shapes.get(id)?.d;
+  return isIconList(list) && icons.paint(canvas, list, box, density);
+}
+
 async function paint(surface: string, tile: Tile, map: MapSize): Promise<string | null> {
   const painted = paintTile(surfaces.get(surface) ?? [], tile, map, {
     getOutlines,
     getLine,
+    paintIcons,
     createPath: () => new Path2D(),
     createCanvas
   });
@@ -62,6 +79,11 @@ async function paint(surface: string, tile: Tile, map: MapSize): Promise<string 
 addEventListener("message", async ({ data }: MessageEvent<TileMessage>) => {
   if (data.type === "shapes") {
     for (const [id, d] of data.shapes) d === null ? shapes.delete(id) : shapes.set(id, { d });
+  } else if (data.type === "symbols") {
+    for (const [id, drawing] of data.symbols) {
+      symbols.set(id, drawing);
+      icons.forget(id);
+    }
   } else if (data.type === "surface") {
     data.ops ? surfaces.set(data.id, data.ops) : surfaces.delete(data.id);
   } else {

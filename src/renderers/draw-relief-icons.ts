@@ -1,6 +1,8 @@
 import { Layers } from "@/components/layers";
 import type { ReliefIcon } from "@/generators/relief-generator";
 import { getReliefTiles, type ReliefTile } from "@/renderers/relief-tiles";
+import { type Drawing, readSymbol } from "@/renderers/tiles/symbol-drawing";
+import { type SurfaceParams, Tiles } from "@/renderers/tiles/tiles";
 import { Scene, ViewportLayers, type ViewportRenderContext } from "@/renderers/viewport/viewport-renderer";
 
 interface ReliefSceneIcon {
@@ -12,10 +14,14 @@ const scene = new Scene<ReliefSceneIcon>();
 const layer = ViewportLayers.register({ id: "relief", render: reconcileRelief, isRaster: true });
 let frameId: number | null = null;
 
-// On screen the icons are SVG images, a tile of the map each: thousands of symbol instances, each its own transform
-// and clip, made every repaint of the page slow, a mouse move included. The tiles cover the whole map, so moving the
-// view rebuilds none, and an edit rebuilds the ones it touches. The relief editor and exports get the icons as elements
+// On screen the icons are images: thousands of symbol instances, each its own transform and clip, made every repaint
+// of the page slow, a mouse move included. They are tiles painted by workers, or, where those cannot be, SVG images
+// of a part of the map each: those cover the whole map, so moving the view rebuilds none, and an edit rebuilds the
+// ones it touches. The relief editor and exports get the icons as elements
+const SURFACE = "relief";
+const drawings = new WeakMap<Element, Drawing | undefined>(); // of the symbols read so far
 let isEditing = false;
+let inTiles = false; // the tile engine shows the icons
 let tiles = new Map<string, { image: SVGImageElement; url: string }>(); // by what the tile shows
 let stale = true; // the icons changed since the tiles were made
 
@@ -58,6 +64,7 @@ export function findReliefIconAt(x: number, y: number): string | undefined {
 
 export function removeRelief(): void {
   scene.invalidate();
+  hideTiles();
   document.querySelector("#terrain")?.replaceChildren();
   releaseTiles();
 }
@@ -66,11 +73,12 @@ function reconcileRelief(context: ViewportRenderContext): void {
   const terrain = context.root.querySelector("#terrain");
   if (!terrain) return;
   const onScreen = context.root === document;
-  if (!scene.valid || !Layers.isOn("relief")) {
-    if (onScreen) releaseTiles();
-    return void terrain.replaceChildren();
+  if (onScreen && (isEditing || !scene.valid || !Layers.isOn("relief"))) {
+    hideTiles();
+    releaseTiles();
   }
-  if (onScreen && !isEditing) return void showAsTiles(terrain);
+  if (!scene.valid || !Layers.isOn("relief")) return void terrain.replaceChildren();
+  if (onScreen && !isEditing) return void (showInTiles(terrain) || showAsTiles(terrain));
 
   const { x0, y0, x1, y1 } = context.bounds;
   const markup: string[] = [];
@@ -79,8 +87,50 @@ function reconcileRelief(context: ViewportRenderContext): void {
     if (x > x1 || y > y1 || x + s < x0 || y + s < y0) continue;
     markup.push(`<use href="#${icon}" data-id="${id}" x="${x}" y="${y}" width="${s}" height="${s}"/>`);
   }
-  if (onScreen) releaseTiles();
   terrain.innerHTML = markup.join("");
+}
+
+/** hand the icons to the tile engine. False when it cannot show them: a symbol it cannot draw, or tiles are off */
+function showInTiles(terrain: Element): boolean {
+  const wasShown = inTiles;
+  if (inTiles && !terrain.querySelector(":scope > .tiles")) stale = true; // the layer was emptied from outside
+  if (!stale && !Tiles.isStale()) return inTiles;
+  inTiles = Tiles.show(SURFACE, "relief", () => describeRelief(terrain));
+  if (!inTiles) {
+    if (wasShown) stale = true; // the images take over
+    return false;
+  }
+  for (const image of terrain.querySelectorAll(":scope > :not(.tiles)")) image.remove();
+  releaseTiles();
+  stale = false;
+  return true;
+}
+
+function hideTiles(): void {
+  Tiles.hide(SURFACE);
+  inTiles = false;
+}
+
+function describeRelief(group: Element): SurfaceParams | null {
+  const symbols: string[] = [];
+  const indexes = new Map<string, number>();
+  const icons = Array.from(scene.values(), ({ data }) => data);
+  const places = new Float64Array(icons.length * 4);
+  for (const [index, { icon, x, y, s }] of icons.entries()) {
+    if (!indexes.has(icon)) indexes.set(icon, symbols.push(icon) - 1);
+    places.set([indexes.get(icon)!, x, y, s], index * 4);
+  }
+
+  const drawn: [string, Drawing][] = [];
+  for (const id of symbols) {
+    const symbol = document.getElementById(id);
+    if (!symbol) continue; // nothing is drawn for it, as SVG draws nothing
+    if (!drawings.has(symbol)) drawings.set(symbol, readSymbol(symbol));
+    const drawing = drawings.get(symbol);
+    if (!drawing) return null;
+    drawn.push([id, drawing]);
+  }
+  return { group, shapes: [[SURFACE, { symbols, places }]], symbols: drawn, ops: [{ icons: SURFACE }] };
 }
 
 function showAsTiles(terrain: Element): void {

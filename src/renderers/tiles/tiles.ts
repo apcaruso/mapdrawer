@@ -5,7 +5,9 @@ import type { LayerId } from "@/components/layers";
 import { isMapPictured } from "@/components/viewport";
 import { Styles } from "@/generators/styles";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
+import { getIconsBox, getIconsChange, isIconList, isSameIcons } from "./icon-list";
 import { type Box, getBox, getChangedBox, intersects, pad, shift, union } from "./path-geometry";
+import type { Drawing } from "./symbol-drawing";
 import {
   GUTTER,
   getDensity,
@@ -18,12 +20,13 @@ import {
   type MapSize,
   type Tile
 } from "./tile-grid";
-import { type FillOp, getLineReach, type LineOp, type PaintOp } from "./tile-painter";
-import type { TileMessage, TileReply } from "./tile-worker";
+import { type FillOp, getLineReach, type IconOp, type LineOp, type PaintOp } from "./tile-painter";
+import type { Shape, TileMessage, TileReply } from "./tile-worker";
 
 export interface SurfaceParams {
   group: Element; // the layer group the tiles are shown in
-  shapes: Iterable<readonly [id: string, d: string]>; // the outlines the fills name
+  shapes: Iterable<readonly [id: string, shape: Shape]>; // the outlines and icons the ops name
+  symbols?: Iterable<readonly [id: string, drawing: Drawing]>; // what the icons draw; the same object while it is
   ops: PaintOp[];
   masked?: boolean; // the tiles carry the mask of the group, which is taken off it meanwhile
   hit?: "stroke"; // the shapes stay in the group, unseen, for the pointer to find: by their outline
@@ -81,7 +84,7 @@ interface PoolWorker {
 }
 
 /** the layers shown as tiles: drawn again when tiles are turned on or off */
-export const TILED_LAYERS: LayerId[] = ["ocean", "landmass", "heightmap", "coastline", "borders"];
+export const TILED_LAYERS: LayerId[] = ["ocean", "landmass", "heightmap", "coastline", "borders", "relief"];
 
 const TILE_MARKS = ["data-tiles", "data-tiles-hit"]; // what a group shown as tiles is told by
 const BASE_LEVEL = 0;
@@ -91,7 +94,8 @@ const SWAP_INTERVAL_MS = 150; // tiles are shown in batches: each batch repaints
 const EVERYWHERE = "everywhere";
 type Change = Box | typeof EVERYWHERE | null;
 
-const shapes = new Map<string, { d: string; bounds?: { box: Box | null | undefined } }>();
+const shapes = new Map<string, { d: Shape; bounds?: { box: Box | null | undefined } }>();
+const symbols = new Map<string, Drawing>();
 const surfaces = new Map<string, Surface>();
 const declined = new Map<string, { layer: LayerId; describe: Describe }>(); // drawn as shapes for their style alone
 let pool: PoolWorker[] | null = null;
@@ -135,14 +139,25 @@ function show(id: string, layer: LayerId, describe: Describe): boolean {
     surface = undefined;
   }
 
-  const sent: [string, string | null][] = [];
+  const drawn: [string, Drawing][] = [];
+  let isRedrawn = false; // a symbol the tiles show has another drawing
+  for (const [key, drawing] of params.symbols ?? []) {
+    if (symbols.get(key) === drawing) continue;
+    if (symbols.has(key)) isRedrawn = true;
+    symbols.set(key, drawing);
+    drawn.push([key, drawing]);
+  }
+  if (drawn.length) broadcast({ type: "symbols", symbols: drawn });
+
+  const sent: [string, Shape | null][] = [];
   for (const [key, d] of params.shapes) {
-    if (shapes.get(key)?.d !== d) sent.push([key, d]);
+    if (isSameShape(shapes.get(key)?.d, d)) continue;
+    sent.push([key, d]);
     setShapeData(key, d);
   }
 
   const ops = flatten(params.ops);
-  const opsChange = surface ? getOpsChange(surface.ops, ops) : EVERYWHERE;
+  const opsChange = surface && !isRedrawn ? getOpsChange(surface.ops, ops) : EVERYWHERE;
   if (surface) {
     invalidate(surface, opsChange);
     Object.assign(surface, { layer, describe, params, ops });
@@ -183,15 +198,24 @@ function setShape(key: string, d: string): void {
   update();
 }
 
-function setShapeData(key: string, d: string): void {
+const isSameShape = (a: Shape | undefined, b: Shape): boolean =>
+  a === b || (isIconList(a) && isIconList(b) && isSameIcons(a, b));
+
+/** where a shape shows another picture than before; undefined: that cannot be told, or is everywhere */
+function getShapeChange(before: Shape, after: Shape, isWhole: boolean): Box | null | undefined {
+  if (typeof before === "string") return typeof after === "string" ? getChangedBox(before, after, isWhole) : undefined;
+  return typeof after === "string" ? undefined : getIconsChange(before, after);
+}
+
+function setShapeData(key: string, d: Shape): void {
   const known = shapes.get(key);
-  if (known?.d === d) return;
+  if (known && isSameShape(known.d, d)) return;
   if (known) {
     const changes = new Map<boolean, Box | null | undefined>(); // where the shape changed, and its dashed lines
     for (const surface of surfaces.values()) {
       for (const op of surface.ops) {
         if (op.shape !== key) continue;
-        if (!changes.has(op.isDashed)) changes.set(op.isDashed, getChangedBox(known.d, d, op.isDashed));
+        if (!changes.has(op.isDashed)) changes.set(op.isDashed, getShapeChange(known.d, d, op.isDashed));
         const change = changes.get(op.isDashed);
         invalidate(surface, change === undefined ? EVERYWHERE : change && getPainted(op, change));
       }
@@ -245,13 +269,12 @@ const isWanted = (surface: Surface, tile: Tile): boolean => tile.level === BASE_
 
 function flatten(ops: PaintOp[]): FlatOp[] {
   const still = { dx: 0, dy: 0, reach: 0, isDashed: false };
-  const toFlat = (op: FillOp | LineOp, prefix: string): FlatOp => ({
+  const toFlat = (op: FillOp | LineOp | IconOp, prefix: string): FlatOp => ({
     ...still,
     key: prefix + JSON.stringify(op),
-    shape: op.shape,
-    ...("stroke" in op
-      ? { reach: getLineReach(op), isDashed: Boolean(op.dash?.length) }
-      : { dx: op.dx ?? 0, dy: op.dy ?? 0 })
+    shape: "icons" in op ? op.icons : op.shape,
+    ...("stroke" in op && { reach: getLineReach(op), isDashed: Boolean(op.dash?.length) }),
+    ...("fill" in op && { dx: op.dx ?? 0, dy: op.dy ?? 0 })
   });
   return ops.flatMap(op =>
     "mask" in op ? [{ ...still, key: "mask" }, ...op.mask.map(part => toFlat(part, "mask "))] : [toFlat(op, "")]
@@ -261,7 +284,7 @@ function flatten(ops: PaintOp[]): FlatOp[] {
 function getShapeBox(key: string): Box | null | undefined {
   const shape = shapes.get(key);
   if (!shape) return null;
-  shape.bounds ??= { box: getBox(shape.d) };
+  shape.bounds ??= { box: typeof shape.d === "string" ? getBox(shape.d) : getIconsBox(shape.d) };
   return shape.bounds.box;
 }
 
@@ -488,6 +511,7 @@ function getPool(): PoolWorker[] {
     return entry;
   });
   // born after the layers were described: they are told everything so far
+  broadcast({ type: "symbols", symbols: [...symbols] });
   broadcast({ type: "shapes", shapes: Array.from(shapes, ([key, { d }]) => [key, d]) });
   for (const { id, params } of surfaces.values()) broadcast({ type: "surface", id, ops: params.ops });
   return pool;

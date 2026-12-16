@@ -26,7 +26,7 @@
 | 7.1 — Correzioni dalla prova d'uso | ✅ | Disegnare le nazioni e cambiare vista. Vedi sotto |
 | 8 — Generatori come assistenti | ❌ scartato | Decisione dell'utente: è uno strumento per disegnare, la generazione non serve |
 | 9 — Rifinitura | in corso | Priorità: workflow fluido e nessun bug invalidante. Vedi sotto |
-| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 avviata: motore a tasselli, con mare, terre e altimetria, e zoom fluido, che durante il gesto scala la mappa già disegnata. Vedi sotto |
+| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 avviata: motore a tasselli, con mare, terre, altimetria, costa, confini e rilievo, e zoom fluido, che durante il gesto scala la mappa già disegnata. Vedi sotto |
 
 Lingua dell'interfaccia: **inglese**. Moduli nascosti: economia (beni, mercati, produzione, commercio), militare, journeys.
 
@@ -586,9 +586,9 @@ Lo spostamento non cambia: 9–10 ms a vista intera, 16–21 ms da zoomati.
 
 ### Cosa fa lo Step 10, Fase 2 (in corso): motore a tasselli
 
-**Cosa c'è.** Il motore, e i layer che lo usano: gli anelli del mare, le terre emerse, l'altimetria e, dal passo
-"costa e confini" più sotto, la linea di costa e i confini. Gli altri layer pesanti (stati, fiumi, strade, laghi,
-ghiacci, rilievo) sono ancora forme SVG.
+**Cosa c'è.** Il motore, e i layer che lo usano: gli anelli del mare, le terre emerse, l'altimetria e, dai passi
+più sotto, la linea di costa, i confini e il rilievo. Gli altri layer pesanti (stati, fiumi, strade, laghi,
+ghiacci) sono ancora forme SVG.
 
 **Come funziona** (`src/renderers/tiles/`).
 - **Tasselli.** La mappa è tagliata in quadrati da 512 pixel, un livello per ogni raddoppio dello zoom
@@ -711,11 +711,17 @@ ridisegnata: il browser muove quella già disegnata, come un'immagine.
   sua scala, anche con un'animazione del compositore. Solo l'elemento `svg` esterno si scala senza ridisegno.
 - Accendere o spegnere `will-change` o `overflow` ridisegna tutto una volta. Per questo restano sempre accesi, e
   non solo durante il gesto.
-- Con `will-change` sull'`svg` la mappa torna comunque nitida all'atterraggio, perché cambia la scala del gruppo.
+- ~~Con `will-change` sull'`svg` la mappa torna comunque nitida all'atterraggio, perché cambia la scala del
+  gruppo.~~ **Sbagliato**: tornava nitida solo se all'atterraggio cambiava anche la dimensione del livello. Vedi
+  "rilievo a tasselli e atterraggio nitido" più sotto.
 
 **Misure** (stesso container: 4 core, Chromium headless, rasterizzazione software senza GPU, 1440×900). Rotella
 continua per 2 secondi, da scala 1 a 10 e ritorno, più 1,5 secondi dopo. Fotogrammi mostrati e CPU di
 rasterizzazione in tutto.
+
+> **Correzione.** La colonna Smooth di questa tabella è troppo ottimista. In parte è stata misurata su una mappa
+> che dopo l'atterraggio restava disegnata a una scala più bassa, cioè sfocata, e quindi costava meno. I numeri
+> giusti, con l'atterraggio sempre nitido, sono nella sezione "rilievo a tasselli e atterraggio nitido".
 
 | Gesto | Smooth | Sharp (com'era) |
 | --- | --- | --- |
@@ -799,8 +805,8 @@ rettangolo è la mappa più un margine.
 - Un ridisegno completo a scala 4 passa da 517 a 253 ms, a scala 1 da 368 a 290.
 - Tempo per avere la vista completa dopo un salto di zoom: a scala 2 da 2,98 a 0,87 s, tornando a scala 1 da 2,90 a
   0,18 s; a scala 4–16 è simile (0,2–0,6 s).
-- **Il gesto intero non cambia in modo misurabile.** Rotella continua per 2 secondi con lo zoom fluido, politica
-  50k: in avanti 191–200 fotogrammi e 0,70–0,74 s di raster (con le linee a forme 202–208 e 0,60–0,87); indietro
+- **Il gesto intero non cambia in modo misurabile.** (Numeri presi prima della correzione dell'atterraggio
+  sfocato: vedi la sezione più sotto.) Rotella continua per 2 secondi con lo zoom fluido, politica 50k: in avanti 191–200 fotogrammi e 0,70–0,74 s di raster (con le linee a forme 202–208 e 0,60–0,87); indietro
   108–159 e 4,1–4,5 s (110–136 e 3,8–4,5). Le differenze stanno dentro la variazione tra una prova e l'altra. Gli
   atterraggi dello zoom indietro avvengono a scale basse, dove pesano stati, fiumi, laghi, ghiacci e rilievo.
 - Ogni layer a tasselli costa ancora 11–25 ms sopra il costo fisso, per comporre le sue immagini.
@@ -821,6 +827,94 @@ rettangolo è la mappa più un margine.
   successivo: dipingere più layer vicini nello stesso tassello.
 - **Le forme nascoste restano nella pagina.** Non vengono disegnate, ma il browser le attraversa quando cerca
   l'elemento sotto il puntatore.
+
+### Cosa fa lo Step 10, Fase 2: rilievo a tasselli e atterraggio nitido
+
+**Rilievo dipinto dai worker.** Il rilievo era il layer più caro della vista fisica: 279 ms per disegno a scala 1.
+Le sue icone erano già immagini SVG a fasce (Fase 1), ma il browser ne ridisegnava il contenuto vettoriale a ogni
+cambio di scala. Ora le dipinge il motore a tasselli.
+- **Simboli come comandi di disegno** (`symbol-drawing.ts`). Un worker non ha l'SVG. Il thread principale legge
+  ogni simbolo una volta e lo traduce in riempimenti e linee: tracciati, poligoni, cerchi, ellissi, rettangoli
+  anche arrotondati, colori, spessori, estremità, giunti, tratteggi, trasformazioni e opacità. Tutti i 95 simboli
+  del rilievo si leggono. Un simbolo con qualcosa di non previsto (testo, sfumature, filtri) lascia il rilievo alle
+  immagini SVG di prima.
+- **Icone nei tasselli** (`icon-list.ts`, `icon-painter.ts`). Il layer consegna l'elenco delle icone: simbolo,
+  posto e dimensione. Il worker tiene di ogni simbolo poche immagini già pronte (lati da 8 a 256 pixel) e le
+  incolla; un'icona più grande di 256 pixel sul tassello viene disegnata dai suoi contorni, quindi resta nitida a
+  qualunque zoom.
+- **Modifiche.** Il motore confronta l'elenco vecchio con il nuovo e ridipinge solo i tasselli vicini alle icone
+  aggiunte o tolte: 2 o 3 su 17 per un tratto dello strumento Raise, pronti entro un terzo di secondo.
+- **Quando torna com'era.** Nell'editor del rilievo e nei file le icone sono elementi, come prima. Con i tasselli
+  spenti o con un simbolo non leggibile restano le immagini SVG della Fase 1.
+
+**Bug corretto: mappa sfocata dopo lo zoom fluido.** Chromium tiene un livello segnato `will-change: transform`
+alla scala a cui l'ha disegnato l'ultima volta, e lo ridisegna alla scala giusta solo se cambia la dimensione del
+livello (`cc/layers/picture_layer_impl.cc`). Dopo un atterraggio la mappa tornava nitida solo quando cambiava
+anche la dimensione, di solito per le etichette. Con le etichette spente, o con soli layer a tasselli, restava
+disegnata alla scala di partenza e ingrandita: sfocata. Con tutti i layer accesi poteva restare un po' più morbida
+del dovuto.
+- **Rimedio** (`zoom.ts`, `public/index.css`). A ogni atterraggio l'attributo `data-zoom-landed` su `<html>`
+  toglie il segnale per due fotogrammi: il browser ridisegna la mappa alla scala nuova, e `will-change: opacity`
+  tiene i livelli nel frattempo. L'attributo sta fuori dalla mappa, quindi non entra in salvataggi ed esportazioni.
+- **Nitidezza misurata** (contrasto medio tra pixel vicini, zoom diretto contro zoom a passi): solo terreno 3,29 e
+  3,29, tutti i layer 4,01 e 4,01. Prima del rimedio il solo terreno a passi dava 1,43, e tutti i layer 3,87.
+- **Le misure dello zoom fluido di prima erano troppo buone.** Una mappa disegnata a scala più bassa costa meno
+  da spostare e da atterrare. I numeri onesti sono qui sotto.
+
+**Misure** (stesso container: 4 core, Chromium headless, rasterizzazione software senza GPU, 1440×900, 50k celle,
+tasselli accesi).
+
+Rotella continua per 2 secondi, da scala 1 a 10 e ritorno, più 1,5 secondi dopo; spostamento di 600 pixel a scala
+4. Fotogrammi mostrati e CPU di rasterizzazione in tutto.
+
+| Gesto | Smooth | Sharp |
+| --- | --- | --- |
+| Politica, zoom avanti | 158 fotogrammi, 2,7 s | 32, 7,3 s |
+| Politica, zoom indietro | 117, 5,2 s | 31, 7,5 s |
+| Fisica, zoom avanti | 144, 2,9 s | 38, 7,1 s |
+| Fisica, zoom indietro | 157, 4,8 s | 35, 7,2 s |
+| Politica, spostamento | 118, 4,4 s | 94, 4,8 s |
+| Fisica, spostamento | 140, 4,1 s | 84, 5,1 s |
+
+- Lo zoom fluido mostra 4 o 5 volte i fotogrammi dello zoom Sharp, con circa il 40% del lavoro in avanti e il 70%
+  indietro. Prima della correzione la tabella diceva 201 fotogrammi e 0,6–0,8 s per lo zoom avanti sulla politica:
+  quella mappa restava sfocata.
+- Nello spostamento il vantaggio dello zoom fluido è piccolo: 118 contro 94 fotogrammi sulla politica. Il browser
+  deve comunque disegnare nitide le strisce che entrano.
+- Anche Sharp è migliorato rispetto alle prime misure (23 fotogrammi e 7,7 s senza arrivare in fondo): costa,
+  confini e rilievo a tasselli rendono più leggero ogni disegno.
+
+Un ridisegno completo della vista fisica, CPU di rasterizzazione per fotogramma:
+
+| | Scala 1 | Scala 4 |
+| --- | --- | --- |
+| Tutto, con i tasselli | 219–269 ms | 201–284 ms |
+| Tutto, tasselli spenti | 489–654 | 538–585 |
+| Rilievo, tasselli del motore | 55 | 55 |
+| Rilievo, immagini SVG (Fase 1) | 280 | 172 |
+
+**Verifiche.**
+- Ogni simbolo del rilievo a tre dimensioni, da solo su fondo bianco, a tasselli e come elementi SVG: stesse
+  forme, colori e tratteggi. Lo spessore delle linee è uguale (misurato su una riga di pixel: 10 e 12 pixel in
+  entrambi). I tasselli hanno i bordi sfumati; gli elementi SVG no, com'è di norma nell'app.
+- Tratti dello strumento Raise con Annulla e Ripeti: i tasselli lasciati dalle modifiche sono uguali, pixel per
+  pixel, a quelli dipinti da zero.
+- Editor del rilievo aperto e chiuso, icona aggiunta e tolta, layer spento e riacceso, cambio di set di icone,
+  editor dell'altimetria, tasselli spenti e riaccesi, salva e ricarica, mappa nuova, simbolo non leggibile e
+  simbolo mancante: nessun errore, e il rilievo torna ai tasselli quando può.
+- Esportazione PNG e SVG: le icone sono elementi (3.462 nella vista, 9.259 sulla mappa intera), senza immagini
+  né attributi del motore. Il `.map` salva i dati del rilievo, come prima.
+- Test nuovi: `symbol-drawing.test.ts` (legge anche tutti i simboli di `index.html`), `icon-list.test.ts`,
+  `icon-painter.test.ts`, casi nuovi in `tile-painter.test.ts` e `zoom.test.ts`.
+
+**Limiti noti.**
+- **Lo spostamento resta caro.** Circa 4 secondi di rasterizzazione per 600 pixel a scala 4, con o senza zoom
+  fluido. È il costo dei layer ancora SVG e della composizione dei tasselli senza GPU.
+- **Icone piccole leggermente più morbide.** Sono immagini riscalate: a vista intera i tratti scuri coprono circa
+  il 10% in meno che con gli elementi senza antialias.
+- **Due fotogrammi senza segnale a ogni atterraggio.** In quei due fotogrammi il browser ridisegna i livelli della
+  mappa: è il costo dell'atterraggio nitido.
+- **Stati, fiumi, laghi, ghiacci e strade** sono ancora SVG. Un layer costa 55–95 ms per disegno, di cui 55 fissi.
 
 ### Misure dopo lo Step 1
 

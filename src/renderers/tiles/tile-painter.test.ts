@@ -64,6 +64,10 @@ function createPainter(shapes: Record<string, Record<string, Box>>) {
       },
       getOutlines: (shape: string): Outline[] =>
         Object.entries(shapes[shape] ?? {}).map(([name, box]) => ({ box, path: asPath({ names: [name] }) })),
+      paintIcons: (_: Canvas2D, icons: string, box: Box, density: number) => {
+        log.push(`icons of ${icons} in ${box.x0} ${box.y0} ${box.x1} ${box.y1} at ${density}`);
+        return icons in shapes;
+      },
       getLine: (shape: string, box: Box, isDashed: boolean) => {
         const names = Object.keys(shapes[shape] ?? {}).filter(name => intersects(shapes[shape][name], box));
         log.push(`line of ${shape} in ${box.x0} ${box.y0} ${box.x1} ${box.y1}${isDashed ? " dashed" : ""}`);
@@ -140,6 +144,18 @@ describe("paintTile", () => {
   it("paints nothing when no line reaches the tile", () => {
     const { painter } = createPainter({ coast: { far } });
     expect(paintTile([{ shape: "coast", stroke: "#123", width: 2 }], tile, map, painter)).toBeNull();
+  });
+
+  it("has the icons of a list painted over what is there, at the density of the tile", () => {
+    const { painter, log } = createPainter({ land: { near }, relief: {} });
+    const ops: PaintOp[] = [{ shape: "land", fill: "#eee", alpha: 0.5 }, { icons: "relief" }];
+    expect(paintTile(ops, tile, map, painter)).not.toBeNull();
+    expect(log.slice(2)).toEqual(["1: fill near #eee 0.5 source-over", "icons of relief in 255 -1 513 257 at 2"]);
+  });
+
+  it("paints nothing when no icon reaches the tile", () => {
+    const { painter } = createPainter({});
+    expect(paintTile([{ icons: "relief" }], tile, map, painter)).toBeNull();
   });
 
   it("keeps what is painted only where the mask paints", () => {

@@ -57,7 +57,7 @@ const SETTINGS: Setting[] = [
   {
     key: "tiles",
     label: "Base layers",
-    tip: "As images, the sea, the land, the heightmap, the coastline and the borders are painted in the background, a few screens at a time: zooming and panning stay fast on big maps. As shapes they are part of the page, the way they were before",
+    tip: "As images, the sea, the land, the heightmap, the coastline, the borders and the relief are painted in the background, a few screens at a time: zooming and panning stay fast on big maps. As shapes they are part of the page, the way they were before",
     choices: [
       { value: "true", label: "As images" },
       { value: "false", label: "As shapes" }

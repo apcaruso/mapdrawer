@@ -1,5 +1,5 @@
-// Paints one tile of a surface on a canvas. A surface is a list of fills and lines, painted in order; no DOM, so a
-// worker runs it
+// Paints one tile of a surface on a canvas. A surface is a list of fills, lines and icons, painted in order; no DOM,
+// so a worker runs it
 import { type Box, intersects, pad, shift } from "./path-geometry";
 import { GUTTER, getDensity, getPaintedBox, type MapSize, TILE_SIZE, type Tile } from "./tile-grid";
 
@@ -24,12 +24,17 @@ export interface LineOp {
   join?: CanvasLineJoin;
 }
 
+/** The icons of a list, each the drawing of a symbol at its place */
+export interface IconOp {
+  icons: string;
+}
+
 /** Keeps what is painted so far only where the fills of the mask paint */
 export interface MaskOp {
   mask: FillOp[];
 }
 
-export type PaintOp = FillOp | LineOp | MaskOp;
+export type PaintOp = FillOp | LineOp | IconOp | MaskOp;
 
 const MITER_LIMIT = 4; // of SVG; a canvas starts at 10
 
@@ -57,16 +62,20 @@ export type Canvas2D = Pick<
   | "lineWidth"
   | "miterLimit"
   | "rect"
+  | "restore"
+  | "save"
   | "setLineDash"
   | "setTransform"
   | "stroke"
   | "strokeStyle"
+  | "transform"
   | "translate"
 > & { canvas: CanvasImageSource };
 
 export interface Painter {
   getOutlines: (shape: string) => Outline[]; // the outlines of a shape, each with its box
   getLine: (shape: string, box: Box, isDashed: boolean) => Path2D | null; // what a line along them shows of itself there
+  paintIcons: (canvas: Canvas2D, icons: string, box: Box, density: number) => boolean; // false: none is in the box
   createPath: () => Path2D;
   createCanvas: (size: number) => Canvas2D; // a clear square canvas
 }
@@ -81,8 +90,7 @@ export function paintTile(ops: PaintOp[], tile: Tile, map: MapSize, painter: Pai
 
   for (const op of ops) {
     if (!("mask" in op)) {
-      const isPainted = "stroke" in op ? paintLine(canvas, op, box, painter) : paintFill(canvas, op, box, painter);
-      if (isPainted) painted = true;
+      if (paintOp(canvas, op, tile, box, painter)) painted = true;
       continue;
     }
     if (!painted) continue;
@@ -95,6 +103,15 @@ export function paintTile(ops: PaintOp[], tile: Tile, map: MapSize, painter: Pai
     aim(canvas, tile);
   }
   return painted ? canvas : null;
+}
+
+/** false when the op leaves the tile as it was */
+function paintOp(canvas: Canvas2D, op: FillOp | LineOp | IconOp, tile: Tile, box: Box, painter: Painter): boolean {
+  if ("stroke" in op) return paintLine(canvas, op, box, painter);
+  if (!("icons" in op)) return paintFill(canvas, op, box, painter);
+  canvas.globalCompositeOperation = "source-over";
+  canvas.globalAlpha = 1;
+  return painter.paintIcons(canvas, op.icons, box, getDensity(tile.level));
 }
 
 /** map units to the pixels of the tile */
@@ -112,7 +129,6 @@ function createLayer(tile: Tile, { width, height }: MapSize, painter: Painter): 
   return canvas;
 }
 
-/** false when the fill leaves the tile as it was */
 function paintFill(canvas: Canvas2D, op: FillOp, box: Box, painter: Painter): boolean {
   const { shape, dx = 0, dy = 0 } = op;
   let path: Path2D | null = null;
@@ -136,7 +152,6 @@ function paintFill(canvas: Canvas2D, op: FillOp, box: Box, painter: Painter): bo
   return true;
 }
 
-/** false when the line leaves the tile as it was */
 function paintLine(canvas: Canvas2D, op: LineOp, box: Box, painter: Painter): boolean {
   const dash = op.dash ?? [];
   const path = painter.getLine(op.shape, pad(box, getLineReach(op)), dash.length > 0);
