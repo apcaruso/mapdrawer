@@ -26,6 +26,7 @@
 | 7.1 — Correzioni dalla prova d'uso | ✅ | Disegnare le nazioni e cambiare vista. Vedi sotto |
 | 8 — Generatori come assistenti | ❌ scartato | Decisione dell'utente: è uno strumento per disegnare, la generazione non serve |
 | 9 — Rifinitura | in corso | Priorità: workflow fluido e nessun bug invalidante. Vedi sotto |
+| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Vedi sotto |
 
 Lingua dell'interfaccia: **inglese**. Moduli nascosti: economia (beni, mercati, produzione, commercio), militare, journeys.
 
@@ -469,6 +470,118 @@ celle d'acqua con stato, fiumi e strade solo sul loro terreno.
 - L'editor heightmap originale (Tools → Heightmap) in modalità *Erase* rigenera i dati a caso alla chiusura. La
   finestra lo avverte esplicitamente prima di scegliere, e solo quella modalità offre template e conversione da
   immagine.
+
+### Cosa fa lo Step 10 (in corso): zoom continuo fino alle città, Fasi 0 e 1
+
+**Obiettivo.** Zoomare dalla mappa intera fino alle città come in una mappa online: una sola mappa, con il dettaglio
+che cresce man mano. Il piano ha sette fasi:
+0. misure su una mappa popolata;
+1. modifiche che costano quanto il tratto e non quanto la mappa;
+2. motore a tasselli: i layer pesanti disegnati su canvas nei worker, l'SVG sopra per etichette, icone e strumenti;
+3. zoom profondo, fino a 1 m per pixel;
+4. dettaglio regionale;
+5. città generate dentro la mappa;
+6. città disegnabili.
+
+Qui sono fatte le Fasi 0 e 1.
+
+**Metodo (Fase 0).** `node scripts/perf-probe.mjs --populated [densità]`.
+- Genera una mappa casuale con seme fisso (4242) e la converte per il disegno come fa l'app, con il pennello terra.
+  A densità 8: 50.091 celle, 821 città, 24 stati, 348 fiumi, 803 strade, 10.575 icone di rilievo.
+- **Tratto.** Cinque tratti del pennello terra dalla costa verso il mare (56–193 celle cambiate), mediana degli ultimi
+  quattro. Riporta il gestore del rilascio, le sue parti (dati e ridisegno, layer per layer) e la CPU del thread
+  principale divisa per tipo di lavoro (script, stile, layout, paint…), letta da una traccia del browser.
+- **Vista.** I quattro gesti di sempre in vista politica e fisica, in ms di thread principale per aggiornamento.
+- La mappa è la stessa a ogni esecuzione, quindi prima e dopo si confrontano.
+
+**Cosa costava** (dal profilo, riga per riga).
+- **Rilievo.** L'immagine unica dello Step 7 veniva ricostruita per intero a ogni tratto e a ogni passo di zoom. Il
+  browser ne ricalcolava gli stili: circa 320 ms per tratto e 130–140 ms per passo di zoom nella vista fisica.
+- **Layer non toccati.** Ogni tratto che attraversava la costa ridisegnava anche stati, province, confini, culture,
+  religioni, fiumi e strade, cambiati o no.
+- **Arrotondamento.** I tracciati venivano prima scritti con tutti i decimali e poi arrotondati con una regex.
+- **Annulla.** Ogni tratto che toccava la costa copiava in JSON tutte le città, e copiava gli array con `Array.from`.
+- **Marcatura di isole e laghi.** A ogni anello di distanza dalla costa scorreva tutte le celle.
+
+**Correzioni.**
+- **Rilievo a tasselli** (`relief-tiles.ts`, `draw-relief-icons.ts`). Le icone sono divise in fasce orizzontali e
+  ogni fascia in tasselli, tagliati dove nessuna icona attraversa il taglio: l'ordine di disegno resta quello di
+  prima.
+  - Ogni tassello è un'immagine SVG identificata dal suo contenuto. Un tratto rifà solo i tasselli le cui icone sono
+    cambiate, e lo zoom non ne rifà nessuno.
+  - I tasselli hanno bordi su unità intere: con misure frazionarie il browser stira l'immagine.
+  - Editor del rilievo ed esportazioni usano ancora gli elementi singoli.
+- **Solo i layer toccati** (`terrain-tools.ts`). Un tratto che non attraversa la costa ridisegna altimetria, biomi e
+  rilievo. Se la attraversa, anche oceano, terre, laghi e costa. Stati e culture, fiumi e strade si ridisegnano solo
+  se il tratto li ha cambiati (`TerrainEdit.claimsChanged`, `riversChanged`, `routesChanged`).
+- **Altimetria per livelli** (`draw-heightmap.ts`). Si ritracciano solo i livelli compresi tra la vecchia e la nuova
+  altezza delle celle cambiate. Gli altri tracciati, e i loro elementi nella pagina, restano quelli di prima.
+- **Terre emerse sul posto** (`draw-landmass.ts`, `coastline-generator.ts`). La costa frastagliata di ogni isola è in
+  cache finché il suo contorno non cambia, e nella pagina si riscrive solo il tracciato delle isole cambiate.
+- **Tracciati arrotondati alla fonte** (`roundedLine` in `pathUtils.ts`): `d3.line().digits(1)` al posto della regex,
+  per oceano, altimetria, fiumi e strade.
+- **Dati.** La marcatura di isole e laghi avanza da una frontiera invece di scorrere tutte le celle. I biomi si
+  ricalcolano solo sulle celle cambiate (`Biomes.defineCells`). Le icone di rilievo lontane dal tratto si tengono
+  senza cercare la loro cella.
+- **Annulla** (`undo-history.ts`). Delle città si registra solo la colonna dei porti (`burgs.port`), non più l'elenco
+  intero. Gli array di celle si copiano con `slice`.
+
+**Bug corretto: Annulla e Ripeti dopo un tratto sulla costa.** Dopo un annulla, `Terrain.resync` rinumerava di nuovo
+i riferimenti a isole e laghi che la storia aveva appena rimesso a posto. Il passo precedente non combaciava più:
+comparivano passi "Edits made in a dialog" mai fatti (15 annulla per 10 tratti) e Ripeti si rifiutava. Ora 10 tratti
+sono 10 passi, e dopo Ripeti i dati sono identici a quelli dopo i tratti.
+
+**Misure** (container cloud a 4 core, Chromium headless senza GPU: valgono i ms di CPU del thread principale, non
+la rasterizzazione).
+
+| Tratto del pennello terra, mappa popolata da 50k celle | Prima | Dopo |
+| --- | --- | --- |
+| Gestore del rilascio (JavaScript) | 378 ms | **153–161 ms** |
+| — di cui ridisegno dei layer | 216 ms | 78 ms |
+| — di cui marcatura di isole e laghi | 56 ms | 31 ms |
+| Thread principale in tutto, fino al frame | 956 ms | **233 ms** |
+| — di cui stili | 318 ms | 17 ms |
+| — di cui layout, pre-paint e paint | 219 ms | 36 ms |
+
+| Passo di zoom (thread principale per aggiornamento) | Prima | Dopo |
+| --- | --- | --- |
+| Vista fisica, zoom avanti | 294 ms | **73–77 ms** |
+| Vista fisica, zoom indietro | 301 ms | **103–105 ms** |
+| Vista politica, zoom avanti | 82 ms | 78–92 ms (invariato) |
+| Vista politica, zoom indietro | 115 ms | 114–120 ms (invariato) |
+
+Lo spostamento non cambia: 9–10 ms a vista intera, 16–21 ms da zoomati.
+
+**Verifiche.**
+- Dieci tratti con tutti gli strumenti del terreno, sul codice di prima e su quello nuovo: i dati finali sono
+  identici (celle, città, strade, fiumi, isole, rilievo, stati).
+- I tracciati disegnati hanno la stessa struttura e differiscono al più di 0,1 unità di mappa, per l'arrotondamento
+  fatto da d3 invece che dalla regex. Le coste sono identiche byte per byte.
+- Dopo ogni tratto l'altimetria aggiornata per livelli è uguale a un ridisegno completo, e le terre emerse aggiornate
+  sul posto a una ricostruzione.
+- Rilievo: nel confronto tra immagini con la versione di prima la differenza massima è di 16 livelli su 255 a vista
+  intera; a zoom 6 al più due pixel superano i 24.
+- Test nuovi: `relief-tiles.test.ts`, `draw-heightmap.test.ts`, più casi in `undo-history`, `terrain`,
+  `coastline-generator` e `relief-generator`.
+
+**Provato e non fatto.**
+- *La mappa che ignora il puntatore durante i gesti* (`pointer-events: none` sul contenuto). Toglie la ricerca
+  dell'elemento sotto il puntatore: da 21–27 a 3–4 ms per passo di zoom. Ma i pennelli ascoltano il mouse proprio lì, e
+  un tratto iniziato subito dopo la rotella sposterebbe la mappa invece di disegnare.
+  - Metà di quel costo viene da oceano, terre e altimetria, che la Fase 2 porta su canvas.
+- *Altimetria e marcatura ancora più incrementali* (un anello alla volta, numeri delle isole stabili). Sono
+  ottimizzazioni dell'SVG che la Fase 2 sostituisce.
+
+**Limiti noti: i criteri di uscita della Fase 1 non sono ancora raggiunti.**
+- Il tratto doveva scendere sotto 100 ms: qui il gestore ne impiega circa 155. Restano lavori grandi quanto la
+  mappa: i livelli bassi dell'altimetria, la marcatura di isole e laghi, gli anelli dell'oceano.
+- Il passo di zoom in vista politica doveva scendere sotto 16 ms: è fermo a 80–120 ms. Lo compongono la ricerca
+  sotto il puntatore (21–28 ms), il layout (13–20 ms), gli stili (10–20 ms) e il ridisegno della parte visibile.
+- Le misure con GPU non sono state fatte: il container non ne ha una. Vanno prese con
+  `node scripts/perf-probe.mjs --populated --gpu` su un computer vero. Lo stesso vale per la prova di Canvas 2D contro
+  WebGL, che decide l'ultimo passo del motore a tasselli.
+- Dopo un Annulla nome e gruppo delle isole toccate vengono ricalcolati invece che ripristinati: le isole non sono
+  nella storia. Era così anche prima.
 
 ### Misure dopo lo Step 1
 
