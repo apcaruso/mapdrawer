@@ -1,5 +1,6 @@
 import { Layers } from "@/components/layers";
 import type { ReliefIcon } from "@/generators/relief-generator";
+import { getReliefTiles, type ReliefTile } from "@/renderers/relief-tiles";
 import { Scene, ViewportLayers, type ViewportRenderContext } from "@/renderers/viewport/viewport-renderer";
 
 interface ReliefSceneIcon {
@@ -11,15 +12,18 @@ const scene = new Scene<ReliefSceneIcon>();
 const layer = ViewportLayers.register({ id: "relief", render: reconcileRelief });
 let frameId: number | null = null;
 
-// On screen the icons in view are one SVG image: thousands of symbol instances, each its own transform and clip,
-// made every repaint of the page slow, a mouse move included. The relief editor and exports get the icons as elements
+// On screen the icons are SVG images, a tile of the map each: thousands of symbol instances, each its own transform
+// and clip, made every repaint of the page slow, a mouse move included. The tiles cover the whole map, so moving the
+// view rebuilds none, and an edit rebuilds the ones it touches. The relief editor and exports get the icons as elements
 let isEditing = false;
-let imageUrl: string | null = null;
+let tiles = new Map<string, { image: SVGImageElement; url: string }>(); // by what the tile shows
+let stale = true; // the icons changed since the tiles were made
 
-/** individual icon elements while the relief editor works on them, one image otherwise */
+/** individual icon elements while the relief editor works on them, images otherwise */
 export function setReliefEditing(editing: boolean): void {
   if (isEditing === editing) return;
   isEditing = editing;
+  stale = true;
   layer.render();
 }
 
@@ -27,6 +31,7 @@ export const drawRelief = (): void => {
   TIME && console.time("drawRelief");
   if (!pack.relief?.length) Relief.generate();
   scene.replace(pack.relief.map((data, i) => ({ id: String(i), data })));
+  stale = true;
   layer.render();
   TIME && console.timeEnd("drawRelief");
 };
@@ -41,7 +46,7 @@ export const redrawRelief = (): void => {
 
 export const getSceneReliefIcon = (id: string): ReliefIcon | undefined => scene.get(id)?.data;
 
-/** the icon drawn on top at a map point: as one image, the icons cannot be clicked themselves */
+/** the icon drawn on top at a map point: as images, the icons cannot be clicked themselves */
 export function findReliefIconAt(x: number, y: number): string | undefined {
   if (isEditing || !scene.valid || !Layers.isOn("relief")) return undefined;
   let found: string | undefined;
@@ -54,76 +59,137 @@ export function findReliefIconAt(x: number, y: number): string | undefined {
 export function removeRelief(): void {
   scene.invalidate();
   document.querySelector("#terrain")?.replaceChildren();
-  releaseImage();
+  releaseTiles();
 }
 
 function reconcileRelief(context: ViewportRenderContext): void {
   const terrain = context.root.querySelector("#terrain");
   if (!terrain) return;
+  const onScreen = context.root === document;
   if (!scene.valid || !Layers.isOn("relief")) {
-    if (context.root === document) releaseImage();
+    if (onScreen) releaseTiles();
     return void terrain.replaceChildren();
   }
+  if (onScreen && !isEditing) return void showAsTiles(terrain);
 
   const { x0, y0, x1, y1 } = context.bounds;
   const markup: string[] = [];
-  const icons = new Set<string>();
-
   for (const { id, data } of scene.values()) {
     const { icon, x, y, s } = data;
     if (x > x1 || y > y1 || x + s < x0 || y + s < y0) continue;
     markup.push(`<use href="#${icon}" data-id="${id}" x="${x}" y="${y}" width="${s}" height="${s}"/>`);
-    icons.add(icon);
   }
-
-  if (isEditing || context.root !== document) {
-    if (context.root === document) releaseImage();
-    terrain.innerHTML = markup.join("");
-    return;
-  }
-  showAsImage(terrain, markup, icons, context.bounds);
+  if (onScreen) releaseTiles();
+  terrain.innerHTML = markup.join("");
 }
 
-function showAsImage(
-  terrain: Element,
-  markup: string[],
-  icons: Set<string>,
-  bounds: ViewportRenderContext["bounds"]
-): void {
-  const { width, height } = options.map.graph;
-  const x = Math.max(bounds.x0, 0);
-  const y = Math.max(bounds.y0, 0);
-  const w = Math.min(bounds.x1, width) - x;
-  const h = Math.min(bounds.y1, height) - y;
-  if (w <= 0 || h <= 0 || !markup.length) {
-    releaseImage();
-    return void terrain.replaceChildren();
+function showAsTiles(terrain: Element): void {
+  const intact = [...tiles.values()].every(({ image }) => image.parentNode === terrain);
+  if (!stale && intact) return;
+  if (!intact) releaseTiles(); // the layer was emptied from outside
+  stale = false;
+
+  const symbols = new Map<string, string>();
+  const getSymbol = (icon: string) => {
+    if (!symbols.has(icon)) symbols.set(icon, document.getElementById(icon)?.outerHTML ?? "");
+    return symbols.get(icon)!;
+  };
+
+  const next: typeof tiles = new Map();
+  const created: SVGImageElement[] = [];
+  let previous: SVGImageElement | null = null;
+  const icons = Array.from(scene.values(), ({ data }) => data);
+  for (const tile of getReliefTiles(icons)) {
+    const box = clipToMap(tile);
+    if (!box) continue;
+    const key = `${box.x} ${box.y} ${box.width} ${box.height} ${getDigest(tile.icons)}`;
+
+    let entry = tiles.get(key);
+    const isInOrder = entry && (!previous || previous.compareDocumentPosition(entry.image) & 4); // 4: follows it
+    if (!entry) {
+      const defs = [...new Set(tile.icons.map(({ icon }) => icon))].map(getSymbol).join("");
+      const uses = tile.icons.map(
+        ({ icon, x, y, s }) => `<use href="#${icon}" x="${x}" y="${y}" width="${s}" height="${s}"/>`
+      );
+      entry = createTile(box, `<defs>${defs}</defs>${uses.join("")}`);
+      created.push(entry.image);
+    }
+    if (!isInOrder) {
+      if (previous) previous.after(entry.image);
+      else terrain.prepend(entry.image);
+    }
+    next.set(key, entry);
+    previous = entry.image;
   }
 
-  const symbols = [...icons].map(icon => document.getElementById(icon)?.outerHTML ?? "").join("");
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${x} ${y} ${w} ${h}"><defs>${symbols}</defs>${markup.join("")}</svg>`;
-  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+  // what a new tile replaces stays until that tile is decoded, so the icons never blink
+  const kept = new Set([...next.values()].map(({ image }) => image as Element));
+  const replaced = [...terrain.children].filter(element => !kept.has(element));
+  const urls = [...tiles].filter(([key]) => !next.has(key)).map(([, { url }]) => url);
+  tiles = next;
+  const decoded = created.map(
+    image =>
+      new Promise(resolve => {
+        image.addEventListener("load", resolve, { once: true });
+        image.addEventListener("error", resolve, { once: true });
+      })
+  );
+  const drop = () => {
+    for (const element of replaced) element.remove();
+    for (const url of urls) URL.revokeObjectURL(url);
+  };
+  if (decoded.length) Promise.all(decoded).then(drop);
+  else drop();
+}
 
+const float = new Float64Array(1);
+const bits = new Uint32Array(float.buffer);
+const iconCodes = new Map<string, number>();
+
+/** what a tile shows, as two hashes of its icons: far cheaper to compare than the markup of every tile */
+function getDigest(icons: readonly ReliefIcon[]): string {
+  let [a, b] = [0x811c9dc5, 0x9e3779b9];
+  const mix = (value: number) => {
+    float[0] = value;
+    a = Math.imul(a ^ bits[0], 0x01000193);
+    a = Math.imul(a ^ bits[1], 0x01000193);
+    b = Math.imul((b << 5) | (b >>> 27), 0x85ebca6b) ^ bits[0];
+    b = Math.imul((b << 5) | (b >>> 27), 0xc2b2ae35) ^ bits[1];
+  };
+  for (const { icon, x, y, s } of icons) {
+    if (!iconCodes.has(icon)) iconCodes.set(icon, iconCodes.size + 1);
+    mix(iconCodes.get(icon)!);
+    mix(x);
+    mix(y);
+    mix(s);
+  }
+  return `${icons.length} ${a >>> 0} ${b >>> 0}`;
+}
+
+/** the part of a tile on the map: an icon reaching over the edge is cut there */
+function clipToMap(tile: ReliefTile): { x: number; y: number; width: number; height: number } | null {
+  const x = Math.max(tile.x, 0);
+  const y = Math.max(tile.y, 0);
+  const width = Math.min(tile.x + tile.width, options.map.graph.width) - x;
+  const height = Math.min(tile.y + tile.height, options.map.graph.height) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : null;
+}
+
+function createTile(
+  { x, y, width, height }: { x: number; y: number; width: number; height: number },
+  content: string
+): { image: SVGImageElement; url: string } {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${x} ${y} ${width} ${height}">${content}</svg>`;
+  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
   const image = document.createElementNS("http://www.w3.org/2000/svg", "image");
   // clicks go to the rivers and lakes beneath; an icon is found by findReliefIconAt
-  for (const [name, value] of Object.entries({ href: url, x, y, width: w, height: h, "pointer-events": "none" }))
+  for (const [name, value] of Object.entries({ href: url, x, y, width, height, "pointer-events": "none" }))
     image.setAttribute(name, String(value));
-  // the previous image stays until the new one is decoded, so the icons never blink
-  const previous = [...terrain.children];
-  const previousUrl = imageUrl;
-  imageUrl = url;
-  image.addEventListener(
-    "load",
-    () => {
-      for (const element of previous) element.remove();
-      if (previousUrl) URL.revokeObjectURL(previousUrl);
-    },
-    { once: true }
-  );
-  terrain.append(image);
+  return { image, url };
 }
 
-function releaseImage(): void {
-  if (imageUrl) URL.revokeObjectURL(imageUrl);
-  imageUrl = null;
+function releaseTiles(): void {
+  for (const { url } of tiles.values()) URL.revokeObjectURL(url);
+  tiles = new Map();
+  stale = true;
 }

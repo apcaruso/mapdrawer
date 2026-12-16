@@ -27,7 +27,17 @@ class ReliefModule {
   /** new icons for the given cells only; the icons elsewhere, generated or placed by hand, stay */
   regenerateCells(cellIds: readonly number[]): void {
     const edited = new Set(cellIds);
-    const kept = (pack.relief || []).filter(({ x, y, s }) => !edited.has(Pack.findCell(x + s / 2, y + s / 2)!));
+    const { p } = pack.cells;
+    const reach = grid.spacing * 3; // a point on the map is closer than this to the cell it lies in
+    const [minX, maxX] = extent(cellIds, cell => p[cell][0]) as [number, number];
+    const [minY, maxY] = extent(cellIds, cell => p[cell][1]) as [number, number];
+    const { width, height } = options.map.graph;
+    const kept = (pack.relief || []).filter(({ x, y, s }) => {
+      const [cx, cy] = [x + s / 2, y + s / 2];
+      const onMap = cx >= 0 && cx <= width && cy >= 0 && cy <= height;
+      const far = cx < minX - reach || cx > maxX + reach || cy < minY - reach || cy > maxY + reach;
+      return (onMap && far) || !edited.has(Pack.findCell(cx, cy)!);
+    });
     const relief = [...kept, ...this.place(cellIds)];
     sortByBottomEdge(relief);
     pack.relief = relief;
