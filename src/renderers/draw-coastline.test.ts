@@ -50,4 +50,15 @@ describe("drawCoastline", () => {
 
     expect(document.querySelectorAll("#coastline use")).toHaveLength(4);
   });
+
+  it("leaves the tiles of a group in place, over its shapes", () => {
+    const layer = createLayer(["sea_island", "lake_island"]);
+    document.getElementById("sea_island")!.innerHTML = /* html */ `<use data-f="9"></use><g class="tiles"></g>`;
+
+    drawCoastline(layer);
+
+    const children = Array.from(document.getElementById("sea_island")!.children, child => child.tagName);
+    expect(children).toEqual(["use", "use", "use", "g"]);
+    expect(document.querySelector('use[data-f="9"]')).toBeNull();
+  });
 });

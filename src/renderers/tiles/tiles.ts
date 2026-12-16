@@ -18,7 +18,7 @@ import {
   type MapSize,
   type Tile
 } from "./tile-grid";
-import type { FillOp, PaintOp } from "./tile-painter";
+import { type FillOp, getLineReach, type LineOp, type PaintOp } from "./tile-painter";
 import type { TileMessage, TileReply } from "./tile-worker";
 
 export interface SurfaceParams {
@@ -26,7 +26,8 @@ export interface SurfaceParams {
   shapes: Iterable<readonly [id: string, d: string]>; // the outlines the fills name
   ops: PaintOp[];
   masked?: boolean; // the tiles carry the mask of the group, which is taken off it meanwhile
-  drawShapes: (group: Element) => void; // the same picture as SVG shapes, for a file
+  hit?: "stroke"; // the shapes stay in the group, unseen, for the pointer to find: by their outline
+  drawShapes?: (group: Element) => void; // the same picture as SVG shapes, for a file; not for shapes that stay
 }
 
 /** What a layer shows as tiles under its current style, or null when it has to be drawn as shapes */
@@ -48,6 +49,8 @@ interface FlatOp {
   shape?: string;
   dx: number;
   dy: number;
+  reach: number; // how far from the shape the op paints
+  isDashed: boolean; // a change of an outline shows all along it
 }
 
 interface Surface {
@@ -78,8 +81,9 @@ interface PoolWorker {
 }
 
 /** the layers shown as tiles: drawn again when tiles are turned on or off */
-export const TILED_LAYERS: LayerId[] = ["ocean", "landmass", "heightmap"];
+export const TILED_LAYERS: LayerId[] = ["ocean", "landmass", "heightmap", "coastline", "borders"];
 
+const TILE_MARKS = ["data-tiles", "data-tiles-hit"]; // what a group shown as tiles is told by
 const BASE_LEVEL = 0;
 const SCALE_SETTLE_MS = 80; // a zoom in flight crosses levels faster than their tiles can be painted:
 const FLIGHT_REFRESH_MS = 400; // it is followed now and then, and for good once it holds still
@@ -151,6 +155,8 @@ function show(id: string, layer: LayerId, describe: Describe): boolean {
   if (sent.length) broadcast({ type: "shapes", shapes: sent });
   if (opsChange) broadcast({ type: "surface", id, ops: params.ops });
   params.group.setAttribute("data-tiles", params.masked ? "masked" : "shown");
+  if (params.hit) params.group.setAttribute("data-tiles-hit", params.hit);
+  else params.group.removeAttribute("data-tiles-hit");
   update();
   return true;
 }
@@ -162,7 +168,7 @@ function hide(id: string): void {
   if (!surface) return;
   for (const tile of [...surface.tiles.values()]) discard(surface, tile);
   surface.container.remove();
-  surface.params.group.removeAttribute("data-tiles");
+  for (const name of TILE_MARKS) surface.params.group.removeAttribute(name);
   surfaces.delete(id);
   broadcast({ type: "surface", id, ops: null });
   const dropped = dropUnusedShapes();
@@ -181,16 +187,21 @@ function setShapeData(key: string, d: string): void {
   const known = shapes.get(key);
   if (known?.d === d) return;
   if (known) {
-    const change = getChangedBox(known.d, d);
+    const changes = new Map<boolean, Box | null | undefined>(); // where the shape changed, and its dashed lines
     for (const surface of surfaces.values()) {
       for (const op of surface.ops) {
-        if (op.shape === key)
-          invalidate(surface, change === undefined ? EVERYWHERE : change && shift(change, op.dx, op.dy));
+        if (op.shape !== key) continue;
+        if (!changes.has(op.isDashed)) changes.set(op.isDashed, getChangedBox(known.d, d, op.isDashed));
+        const change = changes.get(op.isDashed);
+        invalidate(surface, change === undefined ? EVERYWHERE : change && getPainted(op, change));
       }
     }
   }
   shapes.set(key, { d });
 }
+
+/** where an op paints what lies in the box */
+const getPainted = ({ dx, dy, reach }: FlatOp, box: Box): Box => pad(shift(box, dx, dy), reach);
 
 /** The style of the layers changed: a layer that paints its colours into the tiles repaints, or goes back to shapes */
 function restyle(): void {
@@ -209,7 +220,7 @@ const isStale = (): boolean => drawnOn !== null && drawnOn !== isOn();
 /** Take the tiles out of a copy of the map: they are images of this session, of no use in a file */
 function strip(root: ParentNode): void {
   for (const container of root.querySelectorAll(".tiles")) container.remove();
-  for (const group of root.querySelectorAll("[data-tiles]")) group.removeAttribute("data-tiles");
+  for (const name of TILE_MARKS) for (const group of root.querySelectorAll(`[${name}]`)) group.removeAttribute(name);
 }
 
 /** In a copy of the map, draw as shapes what the map shows as tiles */
@@ -217,7 +228,7 @@ function drawShapesIn(root: ParentNode): void {
   strip(root);
   for (const { params } of surfaces.values()) {
     const group = root.querySelector(`#${CSS.escape(params.group.id)}`);
-    if (group) params.drawShapes(group);
+    if (group) params.drawShapes?.(group);
   }
 }
 
@@ -233,14 +244,17 @@ function isSettled(): boolean {
 const isWanted = (surface: Surface, tile: Tile): boolean => tile.level === BASE_LEVEL || tile.level === surface.level;
 
 function flatten(ops: PaintOp[]): FlatOp[] {
-  const toFlat = (op: FillOp, prefix: string): FlatOp => ({
+  const still = { dx: 0, dy: 0, reach: 0, isDashed: false };
+  const toFlat = (op: FillOp | LineOp, prefix: string): FlatOp => ({
+    ...still,
     key: prefix + JSON.stringify(op),
     shape: op.shape,
-    dx: op.dx ?? 0,
-    dy: op.dy ?? 0
+    ...("stroke" in op
+      ? { reach: getLineReach(op), isDashed: Boolean(op.dash?.length) }
+      : { dx: op.dx ?? 0, dy: op.dy ?? 0 })
   });
   return ops.flatMap(op =>
-    "mask" in op ? [{ key: "mask", dx: 0, dy: 0 }, ...op.mask.map(part => toFlat(part, "mask "))] : [toFlat(op, "")]
+    "mask" in op ? [{ ...still, key: "mask" }, ...op.mask.map(part => toFlat(part, "mask "))] : [toFlat(op, "")]
   );
 }
 
@@ -266,7 +280,7 @@ function getOpsChange(before: FlatOp[], after: FlatOp[]): Change {
   for (const op of [...before.filter(op => !now.has(op.key)), ...after.filter(op => !old.has(op.key))]) {
     const box = op.shape === undefined ? undefined : getShapeBox(op.shape);
     if (box === undefined) return EVERYWHERE;
-    change = union(change, box && shift(box, op.dx, op.dy));
+    change = union(change, box && getPainted(op, box));
   }
   return change;
 }
@@ -419,7 +433,10 @@ function arrange(surface: Surface): void {
   const holes = Array.from(surface.tiles.values())
     .filter(tile => tile.level === surface.level && tile.shown >= 0)
     .map(({ box }) => `M${box.x0},${box.y0}H${box.x1}V${box.y1}H${box.x0}Z`);
-  const d = `M-1e7,-1e7H1e7V1e7H-1e7Z${holes.join("")}`;
+  // around the map and no further: zoomed in, a browser gives up on the holes of an outline too large in pixels
+  const { width, height } = options.map.graph;
+  const edge = getSpan(BASE_LEVEL);
+  const d = `M${-edge},${-edge}H${width + edge}V${height + edge}H${-edge}Z${holes.join("")}`;
   if (surface.clip.getAttribute("d") !== d) surface.clip.setAttribute("d", d);
 }
 

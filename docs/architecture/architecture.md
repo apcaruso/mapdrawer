@@ -654,12 +654,14 @@ reflow. **Minimising element count is the single biggest rendering lever.**
   change actually touches, through `Layers.draw(...)`.
 - **Round coordinates** (`rn`) in path data — shorter strings parse and paint faster and
   shrink saved SVG.
-- **Big fills as tiles.** A layer of large filled shapes (sea, land, heights) hands them to
-  `Tiles.show` (`renderers/tiles/`): workers paint them as images, a level per zoom, shown inside
-  the layer's own group, so order, opacity and filters stay as they are. The renderer still owns
-  the shapes — it describes them as outlines and fills, and draws them as SVG itself whenever
-  `show` returns false (tiles off, a style tiles cannot paint, the heightmap editor) and for
-  files. An edit repaints only the tiles the changed outline reaches.
+- **Big shapes as tiles.** A layer of large fills or long lines (sea, land, heights, coastline,
+  borders) hands them to `Tiles.show` (`renderers/tiles/`): workers paint them as images, a level
+  per zoom, shown inside the layer's own group, so order, opacity and filters stay as they are.
+  The renderer still owns the shapes — it describes them as outlines with fills or lines, and
+  draws them as SVG itself whenever `show` returns false (tiles off, a style tiles cannot paint,
+  the heightmap editor) and for files. An edit repaints only the tiles the changed outline
+  reaches. A layer the pointer must find (`hit`) keeps its shapes in the group, unseen, under the
+  tiles: remove and add them with `:scope >` selectors so the tiles stay.
 - **A zoom in flight draws nothing** (`components/zoom.ts`, option `performance.zoom`). `#viewbox`
   is a compositor layer, so a pan moves it; a zoom scales the whole `#map` by a CSS transform, as a
   picture of the view it was last drawn for, and the map is drawn once on landing. Whatever would

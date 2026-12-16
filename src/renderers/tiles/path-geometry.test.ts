@@ -1,6 +1,6 @@
 import { curveBasisClosed, curveLinearClosed, line } from "d3";
 import { describe, expect, it } from "vitest";
-import { getBox, getChangedBox, getRings } from "./path-geometry";
+import { getBox, getChangedBox, getLineIn, getRings } from "./path-geometry";
 
 const square = (x: number, y: number, size: number) =>
   `M${x},${y}L${x + size},${y}L${x + size},${y + size}L${x},${y + size}Z`;
@@ -42,6 +42,64 @@ describe("getRings", () => {
     expect(getRings("M0,0l5,5")).toBeUndefined();
     expect(getRings("m0,0L5,5")).toBeUndefined();
     expect(getRings("L5,5")).toBeUndefined();
+  });
+});
+
+describe("getLineIn", () => {
+  const ring = (d: string) => getRings(d)![0];
+  const moves = (d: string) => d.split("M").length - 1;
+  const around = (x: number, y: number, by: number) => ({ x0: x - by, y0: y - by, x1: x + by, y1: y + by });
+  const open = blob(500, 500, 400, 400); // starts and ends at the right, runs clockwise by the bottom
+  const circle = `${open}Z`;
+
+  it("is the outline itself when it is short or all of it reaches the box", () => {
+    const short = square(0, 0, 10);
+    expect(getLineIn(ring(short), around(5, 5, 1))).toBe(short);
+    expect(getLineIn(ring(circle), around(500, 500, 500))).toBe(circle);
+  });
+
+  it("is nothing when no stretch of the outline reaches the box", () => {
+    expect(getLineIn(ring(circle), around(2000, 2000, 10))).toBeNull();
+    expect(getLineIn(ring(circle), around(500, 500, 100))).toBeNull(); // inside the circle, away from its line
+  });
+
+  it("is the stretch of a long outline that passes the box", () => {
+    const cut = getLineIn(ring(circle), around(500, 900, 20))!; // the bottom
+    expect(moves(cut)).toBe(1);
+    expect(cut.length).toBeLessThan(circle.length / 5);
+    const box = getBox(cut)!;
+    expect(box.x0).toBeLessThan(480);
+    expect(box.x1).toBeGreaterThan(520);
+    expect(box.y0).toBeGreaterThan(800);
+  });
+
+  it("draws a closed outline through the point it starts and closes at", () => {
+    const cut = getLineIn(ring(circle), around(900, 500, 20))!; // the right: the last stretch, then the first
+    expect(moves(cut)).toBe(1);
+    const box = getBox(cut)!;
+    expect(box.y0).toBeLessThan(480);
+    expect(box.y1).toBeGreaterThan(520);
+    expect(box.x0).toBeGreaterThan(800);
+    expect(moves(getLineIn(ring(open), around(900, 500, 20))!)).toBe(2); // not closed: two ends that meet
+  });
+
+  it("writes out the line that closes an outline", () => {
+    const points = Array.from({ length: 100 }, (_, i) => `L${i + 1},${(i % 2) * 3}`).join("");
+    const zigzag = `M0,50${points}`; // to the right, closed by a long line back to the start
+    const cut = getLineIn(ring(`${zigzag}Z`), { x0: 40, y0: 20, x1: 60, y1: 60 })!;
+    expect(cut).toBe("M100,3L0,50");
+    expect(getLineIn(ring(`${zigzag}Z`), { x0: -5, y0: 40, x1: 5, y1: 60 })).toMatch(/^M100,3L0,50L1,0L2,3/);
+    expect(getLineIn(ring(zigzag), { x0: 40, y0: 20, x1: 60, y1: 60 })).toBeNull(); // not closed: no line back
+  });
+
+  it("draws the stretches apart when the outline leaves the box between them", () => {
+    const cut = getLineIn(ring(circle), { x0: 0, y0: 480, x1: 1000, y1: 520 })!; // a band across: left and right
+    expect(moves(cut)).toBe(2);
+  });
+
+  it("leaves whole an outline it cannot cut", () => {
+    const odd = `${circle}L5,5`; // goes on after it closes
+    expect(getLineIn(ring(odd), around(500, 900, 20))).toBe(odd);
   });
 });
 
@@ -126,6 +184,19 @@ describe("getChangedBox", () => {
     const after = "M0,0L10,0L10,10L0,10ZM50,50L60,50L60,60Z";
     expect(getChangedBox(before, after)).toEqual({ x0: 0, y0: 0, x1: 10, y1: 10 });
     expect(getChangedBox(after, before)).toEqual({ x0: 0, y0: 0, x1: 10, y1: 10 });
+  });
+
+  it("is the whole of an edited outline when asked: a dashed line along it changes all the way", () => {
+    const [head, tail] = [blob(200, 200, 100, 120), square(900, 900, 10)];
+    const before = head + blob(500, 500, 40, 40) + tail;
+    const after = head + blob(500, 500, 40, 40, { at: 10, by: 5 }) + tail;
+    const part = getChangedBox(before, after)!;
+    const whole = getChangedBox(before, after, true)!;
+    expect(part.x1 - part.x0).toBeLessThan(40);
+    expect(whole.x0).toBeLessThan(465);
+    expect(whole.x1).toBeGreaterThan(535);
+    expect(whole.y0).toBeLessThan(465);
+    expect(getChangedBox(before, before, true)).toBeNull();
   });
 
   it("gives up on a path it does not follow", () => {

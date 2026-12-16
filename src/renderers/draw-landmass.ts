@@ -11,9 +11,14 @@ const getLandFeatures = (): Feature[] => pack.features.filter(feature => feature
 // by first cell: an edit that splits an island renumbers the features after it, and those have not changed
 const getShapeId = (feature: Feature): string => `feature:${feature.firstCell}`;
 
-/** the outlines of the land and the lakes, as the tile engine names them */
-export const getLandShapes = (): [string, string][] =>
-  getLandFeatures().map(feature => [getShapeId(feature), Coastline.getFeaturePath(feature)]);
+/** the outline of a feature, as the tile engine names it */
+export const getFeatureShape = (feature: Feature): [string, string] => [
+  getShapeId(feature),
+  Coastline.getFeaturePath(feature)
+];
+
+/** the outlines of the land and the lakes */
+export const getLandShapes = (): [string, string][] => getLandFeatures().map(getFeatureShape);
 
 /** what the land mask lets through, as fills: every island in turn, the lakes cut out of what is under them */
 export const getLandCover = (fill: string): FillOp[] =>

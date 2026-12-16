@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Box } from "./path-geometry";
+import { type Box, intersects } from "./path-geometry";
 import { type Canvas2D, type Outline, type PaintOp, paintTile, TILE_PIXELS } from "./tile-painter";
 
 const map = { width: 1024, height: 512 };
@@ -21,6 +21,11 @@ function createPainter(shapes: Record<string, Record<string, Box>>) {
     const canvas = {
       canvas: { id } as unknown as CanvasImageSource,
       fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      lineCap: "butt",
+      lineJoin: "miter",
+      miterLimit: 10,
       globalAlpha: 1,
       globalCompositeOperation: "source-over",
       beginPath: () => {},
@@ -34,7 +39,13 @@ function createPainter(shapes: Record<string, Record<string, Box>>) {
         write(
           `fill ${path.names.join("+")} ${canvas.fillStyle} ${canvas.globalAlpha} ${canvas.globalCompositeOperation}`
         ),
-      drawImage: (source: { id: number }) => write(`draw ${source.id} ${canvas.globalCompositeOperation}`)
+      drawImage: (source: { id: number }) => write(`draw ${source.id} ${canvas.globalCompositeOperation}`),
+      setLineDash: (dash: number[]) => write(`dash ${dash.join(" ")}`),
+      stroke: (path: FakePath) =>
+        write(
+          `line ${path.names.join("+")} ${canvas.strokeStyle} ${canvas.lineWidth} ${canvas.lineCap} ${canvas.lineJoin} ` +
+            `${canvas.miterLimit} ${canvas.globalAlpha} ${canvas.globalCompositeOperation}`
+        )
     };
     write(`new ${size}`);
     return canvas as unknown as Canvas2D;
@@ -52,7 +63,12 @@ function createPainter(shapes: Record<string, Record<string, Box>>) {
         return asPath(path);
       },
       getOutlines: (shape: string): Outline[] =>
-        Object.entries(shapes[shape] ?? {}).map(([name, box]) => ({ box, path: asPath({ names: [name] }) }))
+        Object.entries(shapes[shape] ?? {}).map(([name, box]) => ({ box, path: asPath({ names: [name] }) })),
+      getLine: (shape: string, box: Box, isDashed: boolean) => {
+        const names = Object.keys(shapes[shape] ?? {}).filter(name => intersects(shapes[shape][name], box));
+        log.push(`line of ${shape} in ${box.x0} ${box.y0} ${box.x1} ${box.y1}${isDashed ? " dashed" : ""}`);
+        return names.length ? asPath({ names }) : null;
+      }
     }
   };
 }
@@ -98,6 +114,32 @@ describe("paintTile", () => {
     const { painter } = createPainter({ land: { edge: { x0: 100, y0: 10, x1: 250, y1: 90 } } });
     expect(paintTile([{ shape: "land", fill: "#eee" }], tile, map, painter)).toBeNull();
     expect(paintTile([{ shape: "land", fill: "#eee", dx: 10 }], tile, map, painter)).not.toBeNull();
+  });
+
+  it("draws a line along the outlines that reach the tile, the SVG way", () => {
+    const { painter, log } = createPainter({ coast: { near, far } });
+    const ops: PaintOp[] = [{ shape: "coast", stroke: "#123", width: 2, join: "round", alpha: 0.7 }];
+    expect(paintTile(ops, tile, map, painter)).not.toBeNull();
+    expect(log.slice(2)).toEqual([
+      "line of coast in 254 -2 514 258", // the tile, its gutter and half the width of the line
+      "1: dash ",
+      "1: line near #123 2 butt round 4 0.7 source-over"
+    ]);
+  });
+
+  it("looks for a mitred line as far as its corners reach, and tells a dashed one", () => {
+    const { painter, log } = createPainter({ border: { near } });
+    paintTile([{ shape: "border", stroke: "#123", width: 2, dash: [2, 1], cap: "round" }], tile, map, painter);
+    expect(log.slice(2)).toEqual([
+      "line of border in 251 -5 517 261 dashed",
+      "1: dash 2 1",
+      "1: line near #123 2 round miter 4 1 source-over"
+    ]);
+  });
+
+  it("paints nothing when no line reaches the tile", () => {
+    const { painter } = createPainter({ coast: { far } });
+    expect(paintTile([{ shape: "coast", stroke: "#123", width: 2 }], tile, map, painter)).toBeNull();
   });
 
   it("keeps what is painted only where the mask paints", () => {

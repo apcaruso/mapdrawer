@@ -1,4 +1,15 @@
-import { select } from "d3";
+import { ensureEl } from "@/utils";
+import { getLineStyle } from "./tiles/line-style";
+import { type SurfaceParams, Tiles } from "./tiles/tiles";
+
+/** the borders of a group as tiles: the path stays under them, unseen, for the pointer to find */
+function describeBorders(group: Element): SurfaceParams | null {
+  const d = group.querySelector(":scope > path")?.getAttribute("d");
+  const line = d ? getLineStyle(group) : null;
+  if (!d || !line) return null;
+  const shape = `borders:${group.id}`;
+  return { group, shapes: [[shape, d]], ops: [{ shape, ...line }], hit: "stroke" };
+}
 
 const bordersRenderer = () => {
   TIME && console.time("drawBorders");
@@ -70,9 +81,16 @@ const bordersRenderer = () => {
     }
   }
 
-  select("#map").select("#borders").attr("fill", "none").selectAll("path").remove();
-  select("#map").select("#stateBorders").append("path").attr("d", statePath.join(" "));
-  select("#map").select("#provinceBorders").append("path").attr("d", provincePath.join(" "));
+  ensureEl("borders").setAttribute("fill", "none");
+  for (const [id, path] of [
+    ["stateBorders", statePath],
+    ["provinceBorders", provincePath]
+  ] as const) {
+    const group = ensureEl(id);
+    for (const drawn of group.querySelectorAll(":scope > path")) drawn.remove(); // the tiles of the group stay
+    group.insertAdjacentHTML("afterbegin", /* html */ `<path d="${path.join(" ")}"></path>`);
+    Tiles.show(id, "borders", () => describeBorders(group));
+  }
 
   function getBorder({
     type,

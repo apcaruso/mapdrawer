@@ -586,8 +586,9 @@ Lo spostamento non cambia: 9–10 ms a vista intera, 16–21 ms da zoomati.
 
 ### Cosa fa lo Step 10, Fase 2 (in corso): motore a tasselli
 
-**Cosa c'è.** Il motore, e i primi tre layer che lo usano: gli anelli del mare, le terre emerse e l'altimetria. Gli
-altri layer pesanti (stati e confini, fiumi, strade, laghi, costa, ghiacci) sono ancora forme SVG.
+**Cosa c'è.** Il motore, e i layer che lo usano: gli anelli del mare, le terre emerse, l'altimetria e, dal passo
+"costa e confini" più sotto, la linea di costa e i confini. Gli altri layer pesanti (stati, fiumi, strade, laghi,
+ghiacci, rilievo) sono ancora forme SVG.
 
 **Come funziona** (`src/renderers/tiles/`).
 - **Tasselli.** La mappa è tagliata in quadrati da 512 pixel, un livello per ogni raddoppio dello zoom
@@ -611,7 +612,7 @@ altri layer pesanti (stati e confini, fiumi, strade, laghi, costa, ghiacci) sono
   worker non partono o se il browser non ha `OffscreenCanvas`. Il layer si ridisegna come prima.
 - **File.** Esportazioni SVG, PNG e JPEG ricevono le forme, non le immagini. Il salvataggio `.map` non contiene
   tasselli.
-- **Opzione.** Options → Performance → "Sea, land and heights": As images (predefinito) o As shapes.
+- **Opzione.** Options → Performance → "Base layers": As images (predefinito) o As shapes.
 
 **Anelli del mare stabili** (`ocean-generator.ts`). Gli anelli tengono un punto ogni *n*, contando dall'inizio
 dell'anello: un tratto spostava il conteggio e cambiava l'anello su mezza mappa. Ora il conteggio riparte ai
@@ -751,6 +752,75 @@ rasterizzazione in tutto.
   costruzione, ma il guadagno non è verificato.
 - **Testo.** Dentro un livello il browser può disegnare le etichette senza il subpixel del testo (su Windows).
 - **Memoria.** Il browser tiene disegnati anche i dintorni della vista, entro il suo limite.
+
+### Cosa fa lo Step 10, Fase 2: costa e confini a tasselli
+
+**Perché questi due.** Ho misurato quanto costa ogni layer in un ridisegno completo (50k celle, vista politica,
+zoom "Sharp", CPU di rasterizzazione; ogni disegno ha un costo fisso di 55–60 ms).
+
+| Layer | Scala 1 | Scala 4 |
+| --- | --- | --- |
+| Tutto, prima | 368 ms | 517 ms |
+| Costa | 70 | 303 |
+| Confini | 114 | 152 |
+| Stati | 143 | 99 |
+| Fiumi | 97 | 73 |
+| Strade | 87 | 87 |
+| Laghi | 77 | 75 |
+| Ghiacci | 68 | 82 |
+| Etichette | 59 | 104 |
+| Tutto, dopo | 290 | 253 |
+| Costa, dopo | 79 | 81 |
+| Confini, dopo | 76 | 85 |
+
+Sulla vista fisica: tutto 403 e 544 ms, il rilievo 279 e 149, la costa 56 e 244. Da zoomati la costa era da sola
+più di metà del disegno: il browser segue tutto il contorno di un continente anche se se ne vede un pezzo.
+
+**Cosa cambia.**
+- **Linee nei tasselli** (`tile-painter.ts`). Oltre ai riempimenti il pittore traccia linee con colore, spessore,
+  opacità, tratteggio, estremità e giunti come li vuole SVG. Lo stile si legge dal gruppo del layer
+  (`line-style.ts`); se ha qualcosa che il canvas non sa rifare uguale (tratto a motivo, `vector-effect`, limite dei
+  giunti diverso da 4) il layer resta a forme.
+- **Solo il pezzo che serve** (`path-geometry.ts`). Tracciare un contorno lungo costa 11–17 ms a tassello, per
+  quanto piccolo sia il tassello. I contorni lunghi sono divisi in tratti da 24 segmenti con il loro riquadro, e
+  ogni tassello traccia solo i tratti che lo toccano. Le linee tratteggiate si tracciano intere, perché il
+  tratteggio conta dall'inizio della linea.
+- **Forme sotto, invisibili** (`public/index.css`). Le forme SVG di costa e confini restano nel gruppo, nascoste ma
+  trovabili dal puntatore (`data-tiles-hit`). Editor, note e selezioni le trovano come prima, e opacità e filtri
+  del gruppo li applica ancora SVG alle immagini.
+- **Modifiche.** Un tratto del pennello sulla costa ridipinge 3 tasselli della costa su 16, come per le terre.
+
+**Bug corretto: aloni da zoomati.** Dove il livello fine è dipinto, quello grosso sotto viene ritagliato con un
+tracciato a buchi. Chromium ignora i buchi se il rettangolo esterno è enorme in pixel (era ±10 milioni di unità): a
+scala 4 il livello grosso si vedeva sotto il fine, con bordi molli su mare e terre e un alone sulle linee. Ora il
+rettangolo è la mappa più un margine.
+
+**Misure** (stesso container, senza GPU).
+- Un ridisegno completo a scala 4 passa da 517 a 253 ms, a scala 1 da 368 a 290.
+- Tempo per avere la vista completa dopo un salto di zoom: a scala 2 da 2,98 a 0,87 s, tornando a scala 1 da 2,90 a
+  0,18 s; a scala 4–16 è simile (0,2–0,6 s).
+- **Il gesto intero non cambia in modo misurabile.** Rotella continua per 2 secondi con lo zoom fluido, politica
+  50k: in avanti 191–200 fotogrammi e 0,70–0,74 s di raster (con le linee a forme 202–208 e 0,60–0,87); indietro
+  108–159 e 4,1–4,5 s (110–136 e 3,8–4,5). Le differenze stanno dentro la variazione tra una prova e l'altra. Gli
+  atterraggi dello zoom indietro avvengono a scale basse, dove pesano stati, fiumi, laghi, ghiacci e rilievo.
+- Ogni layer a tasselli costa ancora 11–25 ms sopra il costo fisso, per comporre le sue immagini.
+- Trovare l'elemento sotto il puntatore costa come prima: 1,2 ms a riposo, 17 ms subito dopo un cambio di scala.
+
+**Verifiche.**
+- Confronto con le linee SVG a vista intera, zoom 4 e zoom 12: con l'SVG senza antialias (com'è di norma) cambiano
+  solo i pixel lungo le linee; con l'antialias acceso 23, 129 e 1.861 pixel oltre 24 livelli su 255.
+- Colore, spessore, tratteggio, ombra, spessore zero, layer spento e riacceso, editor dell'altimetria, tasselli
+  spenti, salva e ricarica, mappa nuova, pennello sulla costa con Annulla e Ripeti: nessun errore.
+- Esportazioni SVG e PNG e salvataggio `.map` contengono le forme visibili, senza immagini né attributi del motore.
+- Test nuovi: `line-style.test.ts`, e casi nuovi in `path-geometry`, `tile-painter` e `draw-coastline`.
+
+**Limiti noti.**
+- **Il guadagno è nel singolo disegno, non ancora nel gesto.** Servono a tasselli anche stati, fiumi, laghi,
+  ghiacci, strade e rilievo.
+- **Un'immagine per layer costa.** Senza GPU ogni layer a tasselli aggiunge il suo costo di composizione. Passo
+  successivo: dipingere più layer vicini nello stesso tassello.
+- **Le forme nascoste restano nella pagina.** Non vengono disegnate, ma il browser le attraversa quando cerca
+  l'elemento sotto il puntatore.
 
 ### Misure dopo lo Step 1
 

@@ -1,5 +1,6 @@
-// Paints one tile of a surface on a canvas. A surface is a list of fills, painted in order; no DOM, so a worker runs it
-import { type Box, intersects, shift } from "./path-geometry";
+// Paints one tile of a surface on a canvas. A surface is a list of fills and lines, painted in order; no DOM, so a
+// worker runs it
+import { type Box, intersects, pad, shift } from "./path-geometry";
 import { GUTTER, getDensity, getPaintedBox, type MapSize, TILE_SIZE, type Tile } from "./tile-grid";
 
 /** A shape, or the whole map without one, filled with a colour or cut out of what is painted so far */
@@ -12,12 +13,29 @@ export interface FillOp {
   dy?: number;
 }
 
+/** A line drawn along the outlines of a shape, the way SVG strokes them */
+export interface LineOp {
+  shape: string;
+  stroke: string;
+  width: number;
+  alpha?: number;
+  dash?: number[];
+  cap?: CanvasLineCap;
+  join?: CanvasLineJoin;
+}
+
 /** Keeps what is painted so far only where the fills of the mask paint */
 export interface MaskOp {
   mask: FillOp[];
 }
 
-export type PaintOp = FillOp | MaskOp;
+export type PaintOp = FillOp | LineOp | MaskOp;
+
+const MITER_LIMIT = 4; // of SVG; a canvas starts at 10
+
+/** how far from an outline its line paints: half its width, or the tip of a mitred corner */
+export const getLineReach = ({ width, join }: Pick<LineOp, "width" | "join">): number =>
+  (width / 2) * (join === "round" || join === "bevel" ? 1 : MITER_LIMIT);
 
 export interface Outline {
   box: Box;
@@ -34,13 +52,21 @@ export type Canvas2D = Pick<
   | "fillStyle"
   | "globalAlpha"
   | "globalCompositeOperation"
+  | "lineCap"
+  | "lineJoin"
+  | "lineWidth"
+  | "miterLimit"
   | "rect"
+  | "setLineDash"
   | "setTransform"
+  | "stroke"
+  | "strokeStyle"
   | "translate"
 > & { canvas: CanvasImageSource };
 
 export interface Painter {
   getOutlines: (shape: string) => Outline[]; // the outlines of a shape, each with its box
+  getLine: (shape: string, box: Box, isDashed: boolean) => Path2D | null; // what a line along them shows of itself there
   createPath: () => Path2D;
   createCanvas: (size: number) => Canvas2D; // a clear square canvas
 }
@@ -55,7 +81,8 @@ export function paintTile(ops: PaintOp[], tile: Tile, map: MapSize, painter: Pai
 
   for (const op of ops) {
     if (!("mask" in op)) {
-      if (paintFill(canvas, op, box, painter)) painted = true;
+      const isPainted = "stroke" in op ? paintLine(canvas, op, box, painter) : paintFill(canvas, op, box, painter);
+      if (isPainted) painted = true;
       continue;
     }
     if (!painted) continue;
@@ -106,5 +133,23 @@ function paintFill(canvas: Canvas2D, op: FillOp, box: Box, painter: Painter): bo
     canvas.fill(path, "evenodd");
     canvas.translate(-dx, -dy);
   } else canvas.fill(path, "evenodd");
+  return true;
+}
+
+/** false when the line leaves the tile as it was */
+function paintLine(canvas: Canvas2D, op: LineOp, box: Box, painter: Painter): boolean {
+  const dash = op.dash ?? [];
+  const path = painter.getLine(op.shape, pad(box, getLineReach(op)), dash.length > 0);
+  if (!path) return false;
+
+  canvas.globalCompositeOperation = "source-over";
+  canvas.globalAlpha = op.alpha ?? 1;
+  canvas.strokeStyle = op.stroke;
+  canvas.lineWidth = op.width;
+  canvas.lineCap = op.cap ?? "butt";
+  canvas.lineJoin = op.join ?? "miter";
+  canvas.miterLimit = MITER_LIMIT;
+  canvas.setLineDash(dash);
+  canvas.stroke(path);
   return true;
 }

@@ -8,8 +8,24 @@ export interface Box {
 }
 
 export interface Ring {
-  d: string; // one closed outline of a path, from its move command on
+  d: string; // one outline of a path, from its move command on
   box: Box;
+  runs?: Runs | null; // made when a line is first drawn along the outline; null for one too short to cut
+}
+
+/** A stretch of an outline: where its text is, the command it starts with, the pen before it and the box it lies in */
+interface Run {
+  from: number;
+  to: number;
+  lead: string;
+  x: number;
+  y: number;
+  box: Box;
+}
+
+interface Runs {
+  list: Run[];
+  isClosed: boolean;
 }
 
 export const intersects = (a: Box, b: Box): boolean => a.x0 <= b.x1 && a.y0 <= b.y1 && a.x1 >= b.x0 && a.y1 >= b.y0;
@@ -184,6 +200,66 @@ export function getBox(d: string): Box | null | undefined {
   return getRings(d)?.reduce<Box | null>((box, ring) => union(box, ring.box), null);
 }
 
+const RUN_PIECES = 24; // pieces to a stretch: fewer cut closer to the box, more are quicker to tell apart
+
+/** the stretches of a long outline. The line that closes it is a stretch of its own, written out */
+function getRuns(d: string): Runs | null {
+  const list: Run[] = [];
+  let pieces = 0;
+  const add: Visit = (command, from, to, pen) => {
+    const last = list.at(-1);
+    if (command === Z) {
+      const lead = `L${pen.startX},${pen.startY}`;
+      list.push({ from: last?.to ?? from, to: last?.to ?? from, lead, x: pen.x, y: pen.y, box: { ...segment } });
+    } else if (!last || pieces % RUN_PIECES === 0) {
+      list.push({ from, to, lead: String.fromCharCode(command), x: pen.x, y: pen.y, box: { ...segment } });
+    } else {
+      last.to = to;
+      last.box = union(last.box, segment)!;
+    }
+    pieces++;
+  };
+  const close = d.search(/z/i);
+  const isClosed = close !== -1;
+  if (isClosed && d.slice(close + 1).trim()) return null; // goes on after it closes: left whole
+  if (!walk(d, 0, d.length, newPen(), add) || pieces < 2 * RUN_PIECES) return null;
+  return { list, isClosed };
+}
+
+/**
+ * What a line drawn along an outline needs to look the same inside the box: the outline itself, the stretches of a
+ * long one that reach the box, or null when none does. The ends of a stretch lie outside the box; pad it by the
+ * reach of the line. Not for a dashed line, whose dashes are counted from the start of the outline
+ */
+export function getLineIn(ring: Ring, box: Box): string | null {
+  if (!intersects(ring.box, box)) return null;
+  if (ring.runs === undefined) ring.runs = getRuns(ring.d);
+  if (!ring.runs) return ring.d;
+
+  const { list, isClosed } = ring.runs;
+  const reaching = list.map(run => intersects(run.box, box));
+  if (!reaching.includes(false)) return ring.d;
+
+  // stretches in a row are drawn in one go: the line turns the corner between them
+  const write = (first: number, last: number, isOn: boolean): string => {
+    const { lead, from, x, y } = list[first];
+    const close = last > first && list[last].from === list[last].to ? list[last].lead : "";
+    return `${isOn ? "" : `M${x},${y}`}${lead}${ring.d.slice(from, list[last].to)}${close}`;
+  };
+  const spans: [number, number][] = [];
+  for (let i = 0; i < list.length; i++) {
+    if (!reaching[i]) continue;
+    if (spans.at(-1)?.[1] === i - 1) spans.at(-1)![1] = i;
+    else spans.push([i, i]);
+  }
+  if (!spans.length) return null;
+
+  // a closed outline goes on from its last stretch into its first
+  const head = spans[0][0] === 0 && isClosed && spans.at(-1)![1] === list.length - 1 ? spans.shift()! : null;
+  const text = spans.map(([first, last]) => write(first, last, false)).join("");
+  return head ? text + write(head[0], head[1], true) : text;
+}
+
 const lastCommandBefore = (d: string, index: number): number => {
   for (let i = index - 1; i > 0; i--) if (isCommand(d.charCodeAt(i))) return i;
   return 0;
@@ -241,9 +317,10 @@ function getChangedSpans(before: string, after: string): { from: number; pen: Pe
 /**
  * The box outside which two filled paths paint the same: it holds every piece of outline only one of them has, and a
  * point outside it sees the same outline on its way out. Null when they paint the same everywhere, undefined when a
- * path cannot be followed. An outline changed in one place is read only around that place
+ * path cannot be followed. An outline changed in one place is read only around that place, unless it is asked for
+ * whole: a dashed line along it changes all the way
  */
-export function getChangedBox(before: string, after: string): Box | null | undefined {
+export function getChangedBox(before: string, after: string, isWhole = false): Box | null | undefined {
   if (before === after) return null;
   if (before.includes("m") || after.includes("m")) return undefined;
 
@@ -270,6 +347,16 @@ export function getChangedBox(before: string, after: string): Box | null | undef
     if (count) counts.set(ring, count - 1);
     return count;
   });
+
+  if (isWhole) {
+    let changed: Box | null = null;
+    for (const ring of [...added, ...removed]) {
+      const box = getRingBox(ring);
+      if (!box) return undefined;
+      if (box.x0 <= box.x1) changed = union(changed, box);
+    }
+    return changed;
+  }
 
   // their pieces, counted up for one path and down for the other: what stays is the change
   const pieces = new Map<string, { count: number; box: Box }>();

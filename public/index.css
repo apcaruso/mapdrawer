@@ -158,6 +158,15 @@ a {
   mask: none;
 }
 
+/* the shapes of a layer shown as tiles stay in it, unseen, for the pointer to find */
+[data-tiles-hit] > :not(.tiles) {
+  visibility: hidden;
+}
+
+[data-tiles-hit="stroke"] > :not(.tiles) {
+  pointer-events: stroke;
+}
+
 #lakes {
   mask: url(#water);
 }

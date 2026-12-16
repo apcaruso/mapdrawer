@@ -1,5 +1,5 @@
 // A worker of the tile engine: it keeps the shapes and surfaces it is sent and paints the tiles it is asked for
-import { getRings } from "./path-geometry";
+import { type Box, getLineIn, getRings, intersects, type Ring } from "./path-geometry";
 import type { MapSize, Tile } from "./tile-grid";
 import { type Canvas2D, type Outline, type PaintOp, paintTile } from "./tile-painter";
 
@@ -14,17 +14,34 @@ export interface TileReply {
   error?: string;
 }
 
-const shapes = new Map<string, { d: string; outlines?: Outline[] }>();
+interface RingOutline extends Outline {
+  ring?: Ring; // none for a path that cannot be split
+}
+
+const shapes = new Map<string, { d: string; outlines?: RingOutline[] }>();
 const surfaces = new Map<string, PaintOp[]>();
 
 /** the outlines of a shape, made when a tile first needs them. A path that cannot be split is one outline everywhere */
-function getOutlines(id: string): Outline[] {
+function getOutlines(id: string): RingOutline[] {
   const shape = shapes.get(id);
   if (!shape) return [];
-  shape.outlines ??= getRings(shape.d)?.map(({ d, box }) => ({ box, path: new Path2D(d) })) ?? [
+  shape.outlines ??= getRings(shape.d)?.map(ring => ({ box: ring.box, path: new Path2D(ring.d), ring })) ?? [
     { box: { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity }, path: new Path2D(shape.d) }
   ];
   return shape.outlines;
+}
+
+/** the outlines a line along a shape shows in the box with. Of a long one, only the stretches that pass there */
+function getLine(id: string, box: Box, isDashed: boolean): Path2D | null {
+  let line: Path2D | null = null;
+  for (const { box: reach, path, ring } of getOutlines(id)) {
+    if (!intersects(reach, box)) continue;
+    const d = ring && !isDashed ? getLineIn(ring, box) : undefined; // dashes are counted from the start of an outline
+    if (d === null) continue;
+    line ??= new Path2D();
+    line.addPath(d === undefined || d === ring?.d ? path : new Path2D(d));
+  }
+  return line;
 }
 
 // painted on the processor: the graphics card is left to the page, and the pixels are read back to make the image
@@ -34,6 +51,7 @@ const createCanvas = (size: number): Canvas2D =>
 async function paint(surface: string, tile: Tile, map: MapSize): Promise<string | null> {
   const painted = paintTile(surfaces.get(surface) ?? [], tile, map, {
     getOutlines,
+    getLine,
     createPath: () => new Path2D(),
     createCanvas
   });
