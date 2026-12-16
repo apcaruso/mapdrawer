@@ -34,9 +34,14 @@ const JSON_KEYS = [
   "cells.routes"
 ] as const;
 
+// one number per entity, kept like a cell array: a step that only renumbers them does not copy the collection
+const FIELD_KEYS = ["burgs.port"] as const;
+
 type CellKey = (typeof CELL_KEYS)[number];
 type JsonKey = (typeof JSON_KEYS)[number];
-export type HistoryDomain = `cells.${CellKey}` | JsonKey;
+type FieldKey = (typeof FIELD_KEYS)[number];
+type ColumnKey = CellKey | FieldKey;
+export type HistoryDomain = `cells.${CellKey}` | JsonKey | FieldKey;
 
 export interface HistoryAction {
   label: string;
@@ -47,7 +52,7 @@ export interface HistoryAction {
 }
 
 interface CellDiff {
-  key: CellKey;
+  key: ColumnKey;
   indices: number[];
   before: number[];
   after: number[];
@@ -78,8 +83,40 @@ let future: Entry[] = [];
 const listeners = new Set<() => void>();
 
 const isJsonKey = (domain: HistoryDomain): domain is JsonKey => (JSON_KEYS as readonly string[]).includes(domain);
-const cellKey = (domain: HistoryDomain) => domain.slice("cells.".length) as CellKey;
+const isFieldKey = (key: string): key is FieldKey => (FIELD_KEYS as readonly string[]).includes(key);
+const columnKey = (domain: HistoryDomain): ColumnKey =>
+  isFieldKey(domain) ? domain : (domain.slice("cells.".length) as CellKey);
 const cellArray = (key: CellKey) => pack.cells[key] as ArrayLike<number> & { [index: number]: number };
+
+interface Column {
+  copy: () => ArrayLike<number>;
+  at: (index: number) => number;
+  set: (index: number, value: number) => void;
+}
+
+function getColumn(key: ColumnKey): Column | null {
+  if (isFieldKey(key)) {
+    const burgs = pack.burgs as { i?: number; port?: number }[];
+    return {
+      copy: () => burgs.map(burg => burg?.port ?? 0),
+      at: index => burgs[index]?.port ?? 0,
+      set: (index, value) => {
+        if (burgs[index]?.i) burgs[index].port = value;
+      }
+    };
+  }
+
+  const cells = cellArray(key);
+  if (!cells) return null;
+  return {
+    // a typed array is copied as memory, far cheaper than value by value
+    copy: () => (ArrayBuffer.isView(cells) ? (cells as unknown as Uint8Array).slice() : Array.from(cells)),
+    at: index => cells[index],
+    set: (index, value) => {
+      cells[index] = value;
+    }
+  };
+}
 
 function readJson(key: JsonKey): string {
   return JSON.stringify(key === "cells.routes" ? pack.cells.routes : pack[key]);
@@ -93,10 +130,10 @@ function writeJson(key: JsonKey, value: string): void {
 /** Run an action and remember what it changed, so it can be undone */
 function record<T>({ label, domains, layers, after, merge }: HistoryAction, action: () => T): T {
   const cellsBefore = domains
-    .filter(domain => !isJsonKey(domain) && pack.cells[cellKey(domain)])
+    .filter(domain => !isJsonKey(domain) && getColumn(columnKey(domain)))
     .map(domain => {
-      const key = cellKey(domain);
-      return { key, values: Array.from(cellArray(key)) };
+      const key = columnKey(domain);
+      return { key, values: getColumn(key)!.copy() };
     });
   const jsonBefore = domains.filter(isJsonKey).map(key => ({ key, value: readJson(key) }));
 
@@ -104,7 +141,7 @@ function record<T>({ label, domains, layers, after, merge }: HistoryAction, acti
 
   const entry: Entry = { label, layers, after, merge, cells: [], json: [], bytes: 0 };
   for (const { key, values } of cellsBefore) {
-    const current = cellArray(key);
+    const current = getColumn(key)!.copy();
     if (current.length !== values.length) {
       clear(); // the graph was rebuilt: no earlier step fits it any more
       return result;
@@ -172,8 +209,8 @@ function sameData(key: JsonKey, a: string, b: string): boolean {
 /** does the map still look the way this side of the step left it */
 function matches(entry: Entry, side: "before" | "after"): boolean {
   const cellsMatch = entry.cells.every(diff => {
-    const current = cellArray(diff.key);
-    return diff.indices.every((cell, index) => current[cell] === diff[side][index]);
+    const current = getColumn(diff.key);
+    return diff.indices.every((cell, index) => current?.at(cell) === diff[side][index]);
   });
   return cellsMatch && entry.json.every(diff => sameData(diff.key, readJson(diff.key), diff[side]));
 }
@@ -189,13 +226,14 @@ function captureOutside(entry: Entry): Entry {
     bytes: 0
   };
   for (const diff of entry.cells) {
-    const current = cellArray(diff.key);
+    const current = getColumn(diff.key);
+    if (!current) continue;
     const changed: CellDiff = { key: diff.key, indices: [], before: [], after: [] };
     diff.indices.forEach((cell, index) => {
-      if (current[cell] === diff.after[index]) return;
+      if (current.at(cell) === diff.after[index]) return;
       changed.indices.push(cell);
       changed.before.push(diff.after[index]);
-      changed.after.push(current[cell]);
+      changed.after.push(current.at(cell));
     });
     if (changed.indices.length) outside.cells.push(changed);
   }
@@ -209,9 +247,9 @@ function captureOutside(entry: Entry): Entry {
 
 function restore(entry: Entry, side: "before" | "after"): void {
   for (const diff of entry.cells) {
-    const current = cellArray(diff.key);
+    const current = getColumn(diff.key);
     diff.indices.forEach((cell, index) => {
-      current[cell] = diff[side][index];
+      current?.set(cell, diff[side][index]);
     });
   }
   for (const diff of entry.json) writeJson(diff.key, diff[side]);

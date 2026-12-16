@@ -1,7 +1,7 @@
 import Alea from "alea";
-import { curveBasis, curveCatmullRom, line, mean, min, sum } from "d3";
-import { each, rn, round, rw } from "../utils";
-import { meander, projectToNearestEdge } from "../utils/pathUtils";
+import { curveCatmullRom, mean, min, sum } from "d3";
+import { each, rn, rw } from "../utils";
+import { meander, projectToNearestEdge, roundedLine } from "../utils/pathUtils";
 import type { Label } from "./labels-generator";
 import type { Point } from "./voronoi";
 
@@ -33,7 +33,7 @@ class RiverModule {
   private LENGTH_FACTOR = 200;
   private LENGTH_STEP_WIDTH = 1 / this.LENGTH_FACTOR;
   private LENGTH_PROGRESSION = [1, 1, 2, 3, 5, 8, 13, 21, 34].map(n => n / this.LENGTH_FACTOR);
-  private lineGen = line().curve(curveBasis);
+  private lineGen = roundedLine(curveCatmullRom.alpha(0.1));
 
   riverTypes = {
     main: {
@@ -542,7 +542,6 @@ class RiverModule {
 
   // build polygon from a list of points and calculated offset (width)
   getRiverPath(points: [number, number, number][], widthFactor: number, startingWidth: number) {
-    this.lineGen.curve(curveCatmullRom.alpha(0.1));
     const riverPointsLeft: [number, number][] = [];
     const riverPointsRight: [number, number][] = [];
     let flux = 0;
@@ -571,7 +570,7 @@ class RiverModule {
     let left = this.lineGen(riverPointsLeft) || "";
     left = left.substring(left.indexOf("C"));
 
-    return round(right + left, 1);
+    return right + left;
   }
 
   specify() {

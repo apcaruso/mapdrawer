@@ -11,6 +11,7 @@ export interface TerrainEdit {
   changed: number[]; // cells whose height changed
   coastChanged: boolean; // some cell crossed sea level
   anchored: number; // cells kept above water because something stands on them
+  claimsChanged: boolean; // sunk land belonged to a state, province, culture or religion
   riversChanged: boolean; // a river was shortened or removed because its land sank
   routesChanged: boolean; // a route was cut where it left its ground
 }
@@ -35,6 +36,7 @@ function setHeights(heights: ReadonlyMap<number, number>): TerrainEdit {
     changed: [],
     coastChanged: false,
     anchored: 0,
+    claimsChanged: false,
     riversChanged: false,
     routesChanged: false
   };
@@ -58,7 +60,7 @@ function setHeights(heights: ReadonlyMap<number, number>): TerrainEdit {
   Temperature.generate();
   Precipitation.generate();
   if (edit.coastChanged) {
-    clearDrownedCells(edit.changed);
+    edit.claimsChanged = clearDrownedCells(edit.changed);
     edit.riversChanged = DrawnRivers.trimDrowned();
     edit.routesChanged = DrawnRoutes.trimDrowned();
   }
@@ -74,7 +76,7 @@ function setHeights(heights: ReadonlyMap<number, number>): TerrainEdit {
 function resync(changed: readonly number[] = []): void {
   const { cells } = pack;
   for (const cell of cells.i) grid.cells.h[cells.g[cell]] = cells.h[cell];
-  remarkup();
+  remarkup(false); // ports and routes were put back with the features they had
   Temperature.generate();
   Precipitation.generate();
   updateRelief(changed);
@@ -86,8 +88,11 @@ function updateRelief(changed: readonly number[]): void {
   if (pack.relief?.length && changed.length) Relief.regenerateCells(changed);
 }
 
-/** rebuild islands, lakes and oceans, keeping the names and notes of the ones still there */
-function remarkup(): void {
+/**
+ * rebuild islands, lakes and oceans, keeping the names and notes of the ones still there. An edit renumbers the
+ * features, so what refers to them follows; data put back by undo already refers to the features built from it
+ */
+function remarkup(follow = true): void {
   const previousFeatureIds = pack.cells.f;
   const captured = Features.captureUserData();
 
@@ -97,7 +102,8 @@ function remarkup(): void {
   Features.restoreUserData(captured);
   nameNewFeatures();
 
-  remapFeatureReferences(previousFeatureIds);
+  if (follow) remapFeatureReferences(previousFeatureIds);
+  else for (const burg of pack.burgs) if (burg?.i && !burg.removed) burg.feature = pack.cells.f[burg.cell];
 }
 
 /** each new feature rolls its name from its own seed: a shared one would give every stroke the same first name */
@@ -143,13 +149,15 @@ function remapFeatureReferences(previousFeatureIds: TypedArray): void {
   }
 }
 
-/** water holds no state, culture, religion or population */
-function clearDrownedCells(changed: readonly number[]): void {
+/** water holds no state, culture, religion or population. True if the sunk land belonged to any */
+function clearDrownedCells(changed: readonly number[]): boolean {
   const { cells } = pack;
   let politicalChange = false;
+  let claimsChange = false;
   for (const cell of changed) {
     if (cells.h[cell] >= LAND) continue;
     if (cells.state[cell] || cells.province[cell]) politicalChange = true;
+    if (cells.culture[cell] || cells.religion[cell]) claimsChange = true;
     cells.state[cell] = 0;
     cells.province[cell] = 0;
     cells.culture[cell] = 0;
@@ -158,17 +166,13 @@ function clearDrownedCells(changed: readonly number[]): void {
     cells.s[cell] = 0;
   }
   if (politicalChange) States.collectStatistics();
+  return politicalChange || claimsChange;
 }
 
 /** new biomes for the edited cells only: what the user painted elsewhere stays */
 function defineBiomes(changed: readonly number[]): void {
-  const previous = pack.cells.biome;
-  Biomes.define();
-  const edited = new Set(changed);
-  const biomes = pack.cells.biome;
-  for (let cell = 0; cell < biomes.length; cell++) {
-    if (!edited.has(cell)) biomes[cell] = previous[cell];
-  }
+  if (pack.cells.biome?.length === pack.cells.i.length) Biomes.defineCells(changed);
+  else Biomes.define();
 }
 
 export const Terrain = { setHeights, resync, LAND };

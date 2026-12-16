@@ -1,3 +1,4 @@
+import { type CurveFactory, type Line, line } from "d3";
 import polylabel from "polylabel";
 import type { Point } from "@/types/global";
 import type { Vertices } from "../generators/voronoi";
@@ -363,11 +364,18 @@ export const connectVertices = ({
     const current = next;
     chain.push(current);
 
+    // a vertex has three cells and three neighbours: read by index, this loop walks every coast and border
     const neibCells = vertices.c[current];
-    if (addToChecked) neibCells.filter(ofSameType).forEach(addToChecked);
+    if (addToChecked) {
+      const same = [ofSameType(neibCells[0]), ofSameType(neibCells[1]), ofSameType(neibCells[2])];
+      for (let n = 0; n < 3; n++) if (same[n]) addToChecked(neibCells[n]);
+    }
 
-    const [c1, c2, c3] = neibCells.map(ofSameType);
-    const [v1, v2, v3] = vertices.v[current];
+    const c1 = ofSameType(neibCells[0]);
+    const c2 = ofSameType(neibCells[1]);
+    const c3 = ofSameType(neibCells[2]);
+    const neibVertices = vertices.v[current];
+    const [v1, v2, v3] = [neibVertices[0], neibVertices[1], neibVertices[2]];
 
     if (v1 !== previous && c1 !== c2) next = v1;
     else if (v2 !== previous && c2 !== c3) next = v2;
@@ -639,6 +647,12 @@ export function projectToNearestEdge(point: Point, width: number, height: number
   if (minDist === x) return [0, y];
   return [width, y];
 }
+
+type RoundingLine = Line<[number, number]> & { digits(digits: number): Line<[number, number]> }; // d3-shape 3.2
+
+/** A d3 line that writes its coordinates rounded: several times cheaper than rounding the finished path */
+export const roundedLine = (curve: CurveFactory, digits = 1): Line<[number, number]> =>
+  (line().curve(curve) as RoundingLine).digits(digits);
 
 declare global {
   interface Window {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Options } from "@/components/options-model";
 import { Coastline } from "./coastline-generator";
 import type { Feature } from "./features-generator";
@@ -97,6 +97,20 @@ describe("getFeaturePath", () => {
 
     expect(changed.length).toBeGreaterThan(0);
     expect(changed.length).toBeLessThan(a.length / 4); // a stream-indexed noise changed every one of them
+  });
+
+  it("builds a coastline once: a markup hands the same ring to a new feature object", () => {
+    const fractalize = vi.spyOn(Coastline, "fractalize");
+    options.map.seed = "ring";
+    const path = Coastline.getFeaturePath({ ...island });
+
+    expect(Coastline.getFeaturePath({ ...island })).toBe(path);
+    expect(fractalize).toHaveBeenCalledTimes(1);
+
+    options.map.graph.width = 80; // the map edge clips the outline
+    Coastline.getFeaturePath({ ...island });
+    expect(fractalize).toHaveBeenCalledTimes(2);
+    fractalize.mockRestore();
   });
 
   it("applies the settings of the loaded map", () => {

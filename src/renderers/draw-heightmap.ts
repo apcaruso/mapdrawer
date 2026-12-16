@@ -18,12 +18,12 @@ import {
   curveStep,
   curveStepAfter,
   curveStepBefore,
-  line,
   range,
   select
 } from "d3";
 import { tip } from "../components/tooltips";
 import { round } from "../utils";
+import { roundedLine } from "../utils/pathUtils";
 import { getHeightContours, smoothContourHeights } from "./heightmap-contours";
 import { getHachures } from "./heightmap-hachures";
 
@@ -49,6 +49,67 @@ const CURVE_MAP: Record<string, CurveFactory> = {
   curveStepBefore
 };
 
+// the fills traced at the last draw: an edit retraces the heights it touched and the rest are reused
+let traced: {
+  key: string;
+  vertices: unknown;
+  heights: Uint8Array;
+  paths: (string | undefined)[];
+  tail: number[];
+} | null = null;
+
+interface Fill {
+  tag: "rect" | "path";
+  attrs: [string, string][];
+}
+
+/** cell ids by height, ties in id order: a stable sort, in one pass */
+function sortByHeight(heights: ArrayLike<number>): Uint32Array {
+  const starts = new Uint32Array(257);
+  for (let i = 0; i < heights.length; i++) starts[heights[i] + 1]++;
+  for (let h = 1; h < starts.length; h++) starts[h] += starts[h - 1];
+  const sorted = new Uint32Array(heights.length);
+  for (let i = 0; i < heights.length; i++) sorted[starts[heights[i]]++] = i;
+  return sorted;
+}
+
+/** heights of the land cells the ocean pass reaches before it stops: it catches up one level per cell */
+function getOceanTail(sorted: Uint32Array, heights: ArrayLike<number>, skip: number): number[] {
+  const tail: number[] = [];
+  let currentLayer = 0;
+  for (const i of sorted) {
+    const h = heights[i];
+    if (h > currentLayer) currentLayer += skip;
+    if (h < currentLayer) continue;
+    if (currentLayer >= 20) break;
+    if (h >= 20) tail.push(h);
+  }
+  return tail;
+}
+
+const fillKey = (tag: string, get: (name: string) => string | null | undefined) =>
+  `${tag} ${get("data-height") ?? ""} ${get("transform") ?? ""}`;
+
+/** bring the fills of a group to the given ones: an element is kept for its height, only what differs is written */
+function syncFills(group: SVGGElement | null, fills: Fill[]): void {
+  if (!group) return;
+  const wanted = new Map(fills.map(fill => [fillKey(fill.tag, name => new Map(fill.attrs).get(name)), fill]));
+  const kept = new Map<string, Element>();
+  for (const child of Array.from(group.children)) {
+    const key = fillKey(child.tagName, name => child.getAttribute(name));
+    if (kept.has(key) || wanted.get(key)?.attrs.length !== child.attributes.length) child.remove();
+    else kept.set(key, child);
+  }
+
+  let cursor = group.firstElementChild; // where the next fill belongs
+  for (const [key, { tag, attrs }] of wanted) {
+    const element = kept.get(key) ?? document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [name, value] of attrs) if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+    if (element === cursor) cursor = cursor.nextElementSibling;
+    else group.insertBefore(element, cursor);
+  }
+}
+
 // the cell surface extended to the boundary pseudo-points the Delaunay triangles reference
 function getContourSurface(smoothed: Float64Array): { points: [number, number][]; elevations: Float64Array } {
   const points = [...grid.points, ...grid.boundary];
@@ -70,34 +131,62 @@ export const drawHeightmap = (): void => {
   const ocean = select("#terrs").select<SVGGElement>("#oceanHeights");
   const land = select("#terrs").select<SVGGElement>("#landHeights");
 
-  ocean.selectAll("*").remove();
-  land.selectAll("*").remove();
+  ocean.selectAll("g").remove(); // contours and hachures: drawn again below
+  land.selectAll("g").remove();
 
-  const paths: (string | undefined)[] = new Array(101);
   const { cells, vertices } = grid;
   const used = new Uint8Array(cells.i.length);
-  const heights = Array.from(cells.i).sort((a, b) => cells.h[a] - cells.h[b]);
+  const heights = sortByHeight(cells.h);
 
   const landOptions = styles.heightmap.landHeights.options;
   const oceanOptions = styles.heightmap.oceanHeights.options;
   const linesOnly = (o: typeof landOptions) => o.contours.mode === "only" || o.hachures.mode === "only";
   const landFillsVisible = !linesOnly(landOptions);
   const oceanFillsVisible = !linesOnly(oceanOptions);
+  const renderOceanCells = oceanOptions.render;
+  const oceanSkip = oceanOptions.skip + 1 || 1;
+  const landSkip = landOptions.skip + 1 || 1;
+  const tail = renderOceanCells && oceanFillsVisible ? getOceanTail(heights, cells.h, oceanSkip) : [];
+
+  // the heights to trace: all of them, or the ones between the old and the new height of each edited cell.
+  // With levels skipped, which ones are drawn depends on every height, so nothing is reused
+  const key = JSON.stringify([
+    [renderOceanCells, oceanFillsVisible, oceanOptions.relax, oceanOptions.curve],
+    [landFillsVisible, landOptions.relax, landOptions.curve]
+  ]);
+  const previous =
+    oceanSkip === 1 &&
+    landSkip === 1 &&
+    traced?.key === key &&
+    traced.vertices === vertices &&
+    traced.heights.length === cells.h.length
+      ? traced
+      : null;
+  const retrace = new Uint8Array(101).fill(1);
+  if (previous) {
+    retrace.fill(0);
+    for (let i = 0; i < cells.h.length; i++) {
+      const [before, now] = [previous.heights[i], cells.h[i]];
+      if (before !== now) retrace.fill(1, Math.min(before, now), Math.max(before, now) + 1);
+    }
+    if (tail.join() !== previous.tail.join()) for (const h of [...tail, ...previous.tail]) retrace[h] = 1;
+  }
+  const paths: (string | undefined)[] = Array.from({ length: 101 }, (_, h) =>
+    retrace[h] ? undefined : previous?.paths[h]
+  );
 
   // ocean cells
-  const renderOceanCells = oceanOptions.render;
   if (renderOceanCells && oceanFillsVisible) {
-    const skip = oceanOptions.skip + 1 || 1;
     const relax = oceanOptions.relax;
-    const lineGen = line().curve(CURVE_MAP[oceanOptions.curve] ?? curveBasisClosed);
+    const lineGen = roundedLine(CURVE_MAP[oceanOptions.curve] ?? curveBasisClosed);
 
     let currentLayer = 0;
     for (const i of heights) {
       const h = cells.h[i];
-      if (h > currentLayer) currentLayer += skip;
+      if (h > currentLayer) currentLayer += oceanSkip;
       if (h < currentLayer) continue;
       if (currentLayer >= 20) break;
-      if (used[i]) continue; // already marked
+      if (!retrace[h] || used[i]) continue; // kept as traced, or already marked
       const onborder = cells.c[i].some((n: number) => cells.h[n] < h);
       if (!onborder) continue;
       const vertex = cells.v[i].find((v: number) => vertices.c[v].some((i: number) => cells.h[i] < h));
@@ -106,23 +195,22 @@ export const drawHeightmap = (): void => {
       if (chain.length < 3) continue;
       const points = simplifyLine(chain, relax).map((v: number) => vertices.p[v]);
       if (!paths[h]) paths[h] = "";
-      paths[h] += round(lineGen(points) || "");
+      paths[h] += lineGen(points) || "";
     }
   }
 
   // land cells
   if (landFillsVisible) {
-    const skip = landOptions.skip + 1 || 1;
     const relax = landOptions.relax;
-    const lineGen = line().curve(CURVE_MAP[landOptions.curve] ?? curveBasisClosed);
+    const lineGen = roundedLine(CURVE_MAP[landOptions.curve] ?? curveBasisClosed);
 
     let currentLayer = 20;
     for (const i of heights) {
       const h = cells.h[i];
-      if (h > currentLayer) currentLayer += skip;
+      if (h > currentLayer) currentLayer += landSkip;
       if (h < currentLayer) continue;
       if (currentLayer > 100) break; // no layers possible with height > 100
-      if (used[i]) continue; // already marked
+      if (!retrace[h] || used[i]) continue; // kept as traced, or already marked
       const onborder = cells.c[i].some((n: number) => cells.h[n] < h);
       if (!onborder) continue;
 
@@ -133,55 +221,62 @@ export const drawHeightmap = (): void => {
 
       const points = simplifyLine(chain, relax).map((v: number) => vertices.p[v]);
       if (!paths[h]) paths[h] = "";
-      paths[h] += round(lineGen(points) || "");
+      paths[h] += lineGen(points) || "";
     }
   }
+  traced = { key, vertices, heights: Uint8Array.from(cells.h), paths: paths.slice(), tail };
 
   // render paths
+  const fills: Record<"ocean" | "land", Fill[]> = { ocean: [], land: [] };
+  const { width, height: graphHeight } = options.map.graph;
   for (const height of range(0, 101)) {
-    const group = height < 20 ? ocean : land;
+    const group = height < 20 ? fills.ocean : fills.land;
     const heightOptions = height < 20 ? oceanOptions : landOptions;
     const fillsVisible = height < 20 ? oceanFillsVisible : landFillsVisible;
     if (!fillsVisible) continue;
     const scheme = getColorScheme(heightOptions.scheme);
+    const base = (fill: string): Fill => ({
+      tag: "rect",
+      attrs: [
+        ["x", "0"],
+        ["y", "0"],
+        ["width", String(width)],
+        ["height", String(graphHeight)],
+        ["fill", fill]
+      ]
+    });
 
-    if (height === 0 && renderOceanCells) {
-      // draw base ocean layer
-      group
-        .append("rect")
-        .attr("x", 0)
-        .attr("y", 0)
-        .attr("width", options.map.graph.width)
-        .attr("height", options.map.graph.height)
-        .attr("fill", scheme(1));
-    }
+    if (height === 0 && renderOceanCells) group.push(base(scheme(1))); // base ocean layer
+    if (height === 20) group.push(base(scheme(0.8))); // base land layer
 
-    if (height === 20) {
-      // draw base land layer
-      group
-        .append("rect")
-        .attr("x", 0)
-        .attr("y", 0)
-        .attr("width", options.map.graph.width)
-        .attr("height", options.map.graph.height)
-        .attr("fill", scheme(0.8));
-    }
-
-    if (paths[height] && paths[height]!.length >= 10) {
+    const path = paths[height];
+    if (path && path.length >= 10) {
       const terracing = heightOptions.terracing / 10 || 0;
       const fillColor = getColor(height, scheme);
 
       if (terracing) {
-        group
-          .append("path")
-          .attr("d", paths[height]!)
-          .attr("transform", "translate(.7,1.4)")
-          .attr("fill", color(fillColor)!.darker(terracing).toString())
-          .attr("data-height", height);
+        group.push({
+          tag: "path",
+          attrs: [
+            ["d", path],
+            ["transform", "translate(.7,1.4)"],
+            ["fill", color(fillColor)!.darker(terracing).toString()],
+            ["data-height", String(height)]
+          ]
+        });
       }
-      group.append("path").attr("d", paths[height]!).attr("fill", fillColor).attr("data-height", height);
+      group.push({
+        tag: "path",
+        attrs: [
+          ["d", path],
+          ["fill", fillColor],
+          ["data-height", String(height)]
+        ]
+      });
     }
   }
+  syncFills(ocean.node(), fills.ocean);
+  syncFills(land.node(), fills.land);
 
   let smoothedHeights: Float64Array | undefined; // shared by contours and hachures
   const getSmoothedHeights = () => (smoothedHeights ??= smoothContourHeights(cells.h, cells.c));
@@ -268,9 +363,7 @@ export const drawHeightmap = (): void => {
       const prev = chain[chain.length - 1]; // previous vertex in chain
       chain.push(current); // add current vertex to sequence
       const c = vertices.c[current]; // cells adjacent to vertex
-      c.filter((c: number) => cells.h[c] === h).forEach((c: number) => {
-        used[c] = 1;
-      });
+      for (let k = 0; k < c.length; k++) if (cells.h[c[k]] === h) used[c[k]] = 1;
       const c0 = c[0] >= n || cells.h[c[0]] < h;
       const c1 = c[1] >= n || cells.h[c[1]] < h;
       const c2 = c[2] >= n || cells.h[c[2]] < h;

@@ -1,6 +1,6 @@
 import Alea from "alea";
 import type { Point } from "@/types/global";
-import { clipPoly, minmax, round } from "../utils";
+import { clipPoly, minmax } from "../utils";
 import type { Feature } from "./features-generator";
 
 declare global {
@@ -52,6 +52,9 @@ class CoastlineGenerator {
   // the last shape built for a feature; a regenerated feature is a new object, so its entry is dropped with it
   // TODO: does it have to be cleared on dialog close?
   private shapes = new WeakMap<Feature, { key: string; outline: Point[]; shape: FractalizedShape }>();
+
+  // the last path built for a feature id: a markup rebuilds every feature, yet most rings come out the same
+  private paths = new Map<number, { key: string; ring: Float64Array; path: string }>();
 
   /** Settings of the map on screen: a fact, read at render time and saved with the file */
   get settings(): CoastlineSettings {
@@ -113,9 +116,37 @@ class CoastlineGenerator {
 
   /** Closed SVG path of the feature outline, fractalized as configured */
   getFeaturePath(feature: Feature): string {
+    const settings = this.shoreSettings(feature);
+    const { width, height } = options.map.graph;
+    const key = `${this.featureSeed(feature.i, settings)}|${JSON.stringify(settings)}|${width}x${height}`;
+    const cached = this.paths.get(feature.i);
+    if (cached?.key === key && this.sameRing(cached.ring, feature.vertices)) return cached.path;
+
     const outline = this.getFeatureOutline(feature);
-    if (!outline.length) return "";
-    return `${round(this.buildPath(this.getFeatureShape(feature, outline)))}Z`;
+    const path = outline.length ? `${this.buildPath(this.getFeatureShape(feature, outline), 1)}Z` : "";
+    this.paths.set(feature.i, { key, ring: this.getRing(feature.vertices), path });
+    return path;
+  }
+
+  /** the positions of a vertex chain, flat: what a cached path was built from */
+  private getRing(vertices: number[]): Float64Array {
+    const ring = new Float64Array(vertices.length * 2);
+    vertices.forEach((vertex, i) => {
+      const point = pack.vertices.p[vertex];
+      ring[i * 2] = point?.[0] ?? Number.NaN; // an unknown vertex never matches
+      ring[i * 2 + 1] = point?.[1] ?? Number.NaN;
+    });
+    return ring;
+  }
+
+  private sameRing(ring: Float64Array, vertices: number[]): boolean {
+    if (ring.length !== vertices.length * 2) return false;
+    const { p } = pack.vertices;
+    for (let i = 0; i < vertices.length; i++) {
+      const point = p[vertices[i]];
+      if (point?.[0] !== ring[i * 2] || point[1] !== ring[i * 2 + 1]) return false;
+    }
+    return true;
   }
 
   /** Roughness of the field along a line of points: which stretches of a coast are jagged and which stay calm */
@@ -225,7 +256,9 @@ class CoastlineGenerator {
    * Smooth span: Q midpoint B-spline — identical to curveBasisClosed. Produces flowing arcs that hide Voronoi angularity.
    * Jagged span: centripetal Catmull-Rom (α=0.5) through every fractal sub-point. Rounds sharp kinks into gentle curves.
    */
-  buildPath({ points, origIndices }: FractalizedShape): string {
+  buildPath({ points, origIndices }: FractalizedShape, digits?: number): string {
+    const k = 10 ** (digits ?? 0);
+    const r = digits === undefined ? (v: number) => v : (v: number) => Math.round(v * k) / k;
     const N = points.length;
     const M = origIndices.length;
     if (N < 3 || M < 3) return "";
@@ -244,7 +277,7 @@ class CoastlineGenerator {
     let atMid = smooth[M - 1];
     const sx = atMid ? (pL[0] + p0[0]) / 2 : p0[0];
     const sy = atMid ? (pL[1] + p0[1]) / 2 : p0[1];
-    const d: string[] = [`M${sx},${sy}`];
+    const d: string[] = [`M${r(sx)},${r(sy)}`];
 
     for (let i = 0; i < M; i++) {
       const ci = origIndices[i];
@@ -258,11 +291,11 @@ class CoastlineGenerator {
         const [npx, npy] = points[ni];
         const mx = (cpx + npx) / 2;
         const my = (cpy + npy) / 2;
-        d.push(atMid ? `Q${cpx},${cpy} ${mx},${my}` : `L${mx},${my}`);
+        d.push(atMid ? `Q${r(cpx)},${r(cpy)} ${r(mx)},${r(my)}` : `L${r(mx)},${r(my)}`);
         atMid = true;
       } else {
         // Step from the B-spline midpoint to the original vertex when needed.
-        if (atMid) d.push(`L${cpx},${cpy}`);
+        if (atMid) d.push(`L${r(cpx)},${r(cpy)}`);
 
         // Centripetal Catmull-Rom through every fractal sub-segment.
         const end = ni > ci ? ni : ni + N;
@@ -276,7 +309,7 @@ class CoastlineGenerator {
           const cp1y = a[1] + (b[1] - prev[1]) / 8;
           const cp2x = b[0] - (nnext[0] - a[0]) / 8;
           const cp2y = b[1] - (nnext[1] - a[1]) / 8;
-          d.push(`C${cp1x},${cp1y} ${cp2x},${cp2y} ${b[0]},${b[1]}`);
+          d.push(`C${r(cp1x)},${r(cp1y)} ${r(cp2x)},${r(cp2y)} ${r(b[0])},${r(b[1])}`);
         }
         atMid = false;
       }

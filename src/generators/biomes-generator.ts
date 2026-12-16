@@ -104,11 +104,16 @@ class BiomesGenerator {
   }
 
   define(): void {
+    pack.cells.biome = new Uint8Array(pack.cells.i.length); // biomes array
+    this.defineCells(pack.cells.i);
+  }
+
+  /** the biome of the given cells from their climate and height; the other cells keep theirs */
+  defineCells(cellIds: ArrayLike<number>): void {
     if (!pack.biomes?.length) pack.biomes = this.getDefault();
 
     const { fl: flux, r: riverIds, h: heights, c: neighbors, g: gridReference } = pack.cells;
     const { temp, prec } = grid.cells;
-    pack.cells.biome = new Uint8Array(pack.cells.i.length); // biomes array
 
     const calculateMoisture = (cellId: number) => {
       let moisture = prec[gridReference[cellId]];
@@ -121,7 +126,8 @@ class BiomesGenerator {
       return rn(4 + (mean(moistAround) as number));
     };
 
-    for (let cellId = 0; cellId < heights.length; cellId++) {
+    for (let index = 0; index < cellIds.length; index++) {
+      const cellId = cellIds[index];
       const height = heights[cellId];
       const moisture = height < this.MIN_LAND_HEIGHT ? 0 : calculateMoisture(cellId);
       const temperature = temp[gridReference[cellId]];

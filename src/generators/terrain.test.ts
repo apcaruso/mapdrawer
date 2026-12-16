@@ -79,9 +79,28 @@ describe("Terrain.setHeights", () => {
     pack.cells.state[cell] = 1;
     pack.states.push({ i: 1, name: "Sunk", center: Pack.findCell(170, 150)! } as (typeof pack.states)[number]);
 
-    Terrain.setHeights(new Map([[cell, 10]]));
+    const edit = Terrain.setHeights(new Map([[cell, 10]]));
 
     expect(pack.cells.state[cell]).toBe(0);
+    expect(edit.claimsChanged).toBe(true);
+  });
+
+  it("tells when the sunk land belonged to nobody, so the political layers stay as drawn", () => {
+    Terrain.setHeights(blob(200, 150, 50, 30));
+    const edit = Terrain.setHeights(new Map([[Pack.findCell(230, 150)!, 10]]));
+
+    expect(edit.coastChanged).toBe(true);
+    expect(edit.claimsChanged).toBe(false);
+  });
+
+  it("gives the edited cells the biome a full pass would", () => {
+    Terrain.setHeights(blob(200, 150, 50, 30));
+    const { changed } = Terrain.setHeights(blob(240, 150, 30, 45));
+    const edited = changed.map(cell => pack.cells.biome[cell]);
+
+    Biomes.define();
+
+    expect(changed.map(cell => pack.cells.biome[cell])).toEqual(edited);
   });
 });
 
@@ -94,5 +113,25 @@ describe("Terrain.resync", () => {
 
     expect(islands()).toHaveLength(0);
     expect(grid.cells.h[pack.cells.g[changed[0]]]).toBe(10);
+  });
+
+  it("leaves a port as undo put it back, and finds the burg's own feature again", () => {
+    Terrain.setHeights(blob(100, 150, 40, 30));
+    const cell = Pack.findCell(100, 150)!; // inland: its port does not follow the shore next to it
+    const sea = pack.cells.f[Pack.findCell(390, 290)!];
+    pack.burgs.push({ i: 1, cell, x: 100, y: 150, feature: pack.cells.f[cell], port: sea } as Burg);
+
+    const { changed } = Terrain.setHeights(blob(20, 20, 15, 30)); // an island earlier in the order renumbers the rest
+    expect(pack.burgs[1].feature).toBe(pack.cells.f[cell]);
+    const renumbered = pack.burgs[1].port;
+    expect(renumbered).not.toBe(sea);
+
+    for (const changedCell of changed) pack.cells.h[changedCell] = 10; // undo puts the heights and the port back
+    pack.burgs[1].port = sea;
+    Terrain.resync(changed);
+
+    expect(pack.burgs[1].port).toBe(sea);
+    expect(pack.burgs[1].feature).toBe(pack.cells.f[cell]);
+    expect(pack.features[sea].type).toBe("ocean");
   });
 });

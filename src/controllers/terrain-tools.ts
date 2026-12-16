@@ -47,9 +47,12 @@ const LAND = Terrain.LAND;
 const SEA_HEIGHT = 15;
 const MIN_STABLE_DENSITY = 5; // a converted map gets at least 20k cells: the stable graph has no extra points along coasts
 
-const DOMAINS: HistoryDomain[] = [
-  "cells.h",
-  "cells.biome",
+// a stroke that never crosses sea level only reshapes the relief
+const RELIEF_DOMAINS: HistoryDomain[] = ["cells.h", "cells.biome"];
+// of the burgs only the port is kept: their feature follows the markup, which Terrain.resync runs again
+const COAST_DOMAINS: HistoryDomain[] = [
+  ...RELIEF_DOMAINS,
+  "burgs.port",
   "cells.state",
   "cells.province",
   "cells.culture",
@@ -57,26 +60,24 @@ const DOMAINS: HistoryDomain[] = [
   "cells.pop",
   "cells.s",
   "cells.r",
-  "burgs",
   "routes",
   "cells.routes",
   "rivers"
 ];
 const RELIEF_LAYERS: LayerId[] = ["heightmap", "biomes", "relief"];
-const COAST_LAYERS: LayerId[] = [
-  "ocean",
-  "landmass",
-  "lakes",
-  "coastline",
-  ...RELIEF_LAYERS,
-  "states",
-  "provinces",
-  "borders",
-  "cultures",
-  "religions",
-  "rivers",
-  "routes"
-];
+const COAST_LAYERS: LayerId[] = ["ocean", "landmass", "lakes", "coastline", ...RELIEF_LAYERS];
+const CLAIM_LAYERS: LayerId[] = ["states", "provinces", "borders", "cultures", "religions"];
+
+/** the layers an edit shows on: lines and areas are redrawn only when the edit reached them */
+function getChangedLayers(edit: TerrainEdit): LayerId[] {
+  if (!edit.coastChanged) return RELIEF_LAYERS;
+  return [
+    ...COAST_LAYERS,
+    ...(edit.claimsChanged ? CLAIM_LAYERS : []),
+    ...(edit.riversChanged ? (["rivers"] as const) : []),
+    ...(edit.routesChanged ? (["routes"] as const) : [])
+  ];
+}
 
 const settings = { radius: 30, strength: 5, roughness: 40, lassoSea: false };
 
@@ -252,18 +253,21 @@ function commit(): void {
   pending.clear();
 
   const label = mode === "lasso" ? `Lasso ${settings.lassoSea ? "sea" : "land"}` : MODES[mode].title;
+  const crossesCoast = [...heights].some(([cell, height]) => height >= LAND !== pack.cells.h[cell] >= LAND);
   const changed: number[] = []; // filled by the step, read back by its undo and redo
+  const layers: LayerId[] = []; // the same
   const edit = UndoHistory.record(
-    { label, domains: DOMAINS, layers: COAST_LAYERS, after: () => Terrain.resync(changed) },
+    { label, domains: crossesCoast ? COAST_DOMAINS : RELIEF_DOMAINS, layers, after: () => Terrain.resync(changed) },
     (): TerrainEdit => {
       const result = Terrain.setHeights(heights);
       changed.push(...result.changed);
+      layers.push(...getChangedLayers(result));
       return result;
     }
   );
 
   removePaintOverlayCells(cells);
-  Layers.draw(...(edit.coastChanged ? COAST_LAYERS : RELIEF_LAYERS));
+  Layers.draw(...layers);
   if (edit.anchored) {
     tip(
       `${edit.anchored} cell(s) stay above water: burgs and the centers of states, provinces, cultures and religions stand there`,

@@ -154,6 +154,35 @@ describe("UndoHistory", () => {
     expect(UndoHistory.peek().undo).toBeUndefined();
   });
 
+  it("keeps one number per burg as a column, leaving the rest of the collection alone", () => {
+    pack.burgs = [0, { i: 1, name: "Harbor", port: 3 }, { i: 2, name: "Inland" }] as unknown as typeof pack.burgs;
+    UndoHistory.record({ label: "Coast", domains: ["burgs.port"], layers: [] }, () => {
+      pack.burgs[1].port = 7;
+    });
+    pack.burgs[1].name = "Renamed"; // not what the step keeps: no change made outside it
+
+    UndoHistory.undo();
+    expect(pack.burgs[1]).toMatchObject({ name: "Renamed", port: 3 });
+    expect(pack.burgs[2].port).toBeUndefined();
+    expect(UndoHistory.peek()).toEqual({ undo: undefined, redo: "Coast" });
+
+    UndoHistory.redo();
+    expect(pack.burgs[1].port).toBe(7);
+  });
+
+  it("sees a port changed outside the step as an edit of its own", () => {
+    pack.burgs = [0, { i: 1, name: "Harbor", port: 3 }] as unknown as typeof pack.burgs;
+    UndoHistory.record({ label: "Coast", domains: ["burgs.port"], layers: [] }, () => {
+      pack.burgs[1].port = 7;
+    });
+    pack.burgs[1].port = 9;
+
+    UndoHistory.undo();
+    expect(pack.burgs[1].port).toBe(7);
+    UndoHistory.undo();
+    expect(pack.burgs[1].port).toBe(3);
+  });
+
   it("starts over when a new map is generated or loaded", () => {
     paint();
     window.dispatchEvent(new Event("map:generated"));

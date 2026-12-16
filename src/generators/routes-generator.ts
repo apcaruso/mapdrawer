@@ -1,8 +1,8 @@
 import Alea from "alea";
-import { curveCatmullRom, line } from "d3";
+import { curveCatmullRom } from "d3";
 import Delaunator from "delaunator";
-import { distanceSquared, findPath, getAdjective, isLand, ra, rn, round, rw } from "../utils";
-import { meander } from "../utils/pathUtils";
+import { distanceSquared, findPath, getAdjective, isLand, ra, rn, rw } from "../utils";
+import { meander, roundedLine } from "../utils/pathUtils";
 import type { Burg } from "./burgs-generator";
 import type { Label } from "./labels-generator";
 import type { River } from "./river-generator";
@@ -918,11 +918,8 @@ class RoutesModule {
   };
 
   getPath({ group, points }: { group: string; points: number[][] }): string {
-    const lineGen = line();
     const curve = this.ROUTE_CURVES[group] || this.ROUTE_CURVES.default;
-    lineGen.curve(curve);
-    const path = round(lineGen(points.map(p => [p[0], p[1]]))!, 1);
-    return path;
+    return roundedLine(curve)(points.map(p => [p[0], p[1]]))!;
   }
 
   getLength(routeId: number): number {

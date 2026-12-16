@@ -1,7 +1,8 @@
-import { curveBasisClosed, line } from "d3";
+import { curveBasisClosed } from "d3";
 import { Ocean } from "@/generators/ocean-generator";
-import { rn, round } from "@/utils";
+import { rn } from "@/utils";
 import { ensureEl } from "@/utils/nodeUtils";
+import { roundedLine } from "@/utils/pathUtils";
 import { getCoastalDistances, getCoastalWaves } from "./coastal-waves";
 import { drawCoastalBands, getCoastalBandReach, removeCoastalBands } from "./draw-coastal-bands";
 
@@ -64,9 +65,9 @@ export function drawOcean(): void {
   TIME && console.time("drawOcean");
 
   const opacity = rn(0.4 / limits.length, 2);
-  const lineGen = line().curve(curveBasisClosed);
+  const lineGen = roundedLine(curveBasisClosed);
   const paths = Ocean.generate(limits)
-    .map(({ rings }) => rings.map(ring => round(lineGen(ring) || "")).join(""))
+    .map(({ rings }) => rings.map(ring => lineGen(ring) || "").join(""))
     .filter(Boolean)
     .map(path => /* html */ `<path d="${path}" fill="#ecf2f9" fill-opacity="${opacity}"></path>`);
 

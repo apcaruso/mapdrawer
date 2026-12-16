@@ -86,18 +86,24 @@ class FeatureModule {
     increment: number;
     limit?: number;
   }) {
-    for (let distance = start, marked = Infinity; marked > 0 && distance !== limit; distance += increment) {
-      marked = 0;
-      const prevDistance = distance - increment;
-      for (let cellId = 0; cellId < neighbors.length; cellId++) {
-        if (distanceField[cellId] !== prevDistance) continue;
+    // each ring grows from the cells the previous one marked, not from a scan of every cell
+    let frontier: number[] = [];
+    for (let cellId = 0; cellId < neighbors.length; cellId++) {
+      if (distanceField[cellId] === start - increment) frontier.push(cellId);
+    }
 
-        for (const neighborId of neighbors[cellId]) {
-          if (distanceField[neighborId] !== this.UNMARKED) continue;
+    for (let distance = start; frontier.length && distance !== limit; distance += increment) {
+      const marked: number[] = [];
+      for (let f = 0; f < frontier.length; f++) {
+        const cellNeighbors = neighbors[frontier[f]];
+        for (let n = 0; n < cellNeighbors.length; n++) {
+          const neighborId = cellNeighbors[n];
+          if (distanceField[neighborId] !== 0) continue; // unmarked
           distanceField[neighborId] = distance;
-          marked++;
+          marked.push(neighborId);
         }
       }
+      frontier = marked;
     }
   }
 
@@ -125,7 +131,9 @@ class FeatureModule {
         const cellId = queue.pop() as number;
         if (!border && borderCells[cellId]) border = true;
 
-        for (const neighborId of neighbors[cellId]) {
+        const cellNeighbors = neighbors[cellId];
+        for (let n = 0; n < cellNeighbors.length; n++) {
+          const neighborId = cellNeighbors[n];
           const isNeibLand = heights[neighborId] >= 20;
 
           if (land === isNeibLand && featureIds[neighborId] === this.UNMARKED) {
@@ -141,7 +149,7 @@ class FeatureModule {
       const type = land ? "island" : border ? "ocean" : "lake";
       features.push({ i: featureId, land, border, type });
 
-      queue[0] = featureIds.indexOf(this.UNMARKED); // find unmarked cell
+      queue[0] = featureIds.indexOf(this.UNMARKED, firstCell + 1); // the cells before it are all marked
     }
 
     // markup deep ocean cells
@@ -256,7 +264,7 @@ class FeatureModule {
     };
 
     const { cells, vertices } = pack;
-    const { c: neighbors, b: borderCells, i } = cells;
+    const { c: neighbors, b: borderCells, h: heights, i } = cells;
     const packCellsNumber = i.length;
     if (!packCellsNumber) return; // no cells -> there is nothing to do
 
@@ -280,8 +288,10 @@ class FeatureModule {
         const cellId = queue.pop() as number;
         if (borderCells[cellId]) border = true;
 
-        for (const neighborId of neighbors[cellId]) {
-          const isNeibLand = isLand(neighborId, pack);
+        const cellNeighbors = neighbors[cellId];
+        for (let n = 0; n < cellNeighbors.length; n++) {
+          const neighborId = cellNeighbors[n];
+          const isNeibLand = heights[neighborId] >= 20;
 
           if (land && !isNeibLand) {
             distanceField[cellId] = this.LAND_COAST;
@@ -304,7 +314,7 @@ class FeatureModule {
       }
 
       features.push(addFeature({ firstCell, land, border, featureId, totalCells, cellsArea }));
-      queue[0] = featureIds.indexOf(this.UNMARKED); // find unmarked cell
+      queue[0] = featureIds.indexOf(this.UNMARKED, firstCell + 1); // the cells before it are all marked
     }
 
     this.markup({
@@ -355,20 +365,21 @@ class FeatureModule {
       for (const gridCell of item.gridCells) capturedByGridCell.set(gridCell, index);
     });
 
-    const overlaps = new Map<string, number>(); // `${featureId}:${capturedIndex}` -> shared grid cells
+    const overlaps = new Map<number, number>(); // featureId * captured.length + capturedIndex -> shared grid cells
     for (let i = 0; i < cells.f.length; i++) {
       const featureId = cells.f[i];
       if (!featureId) continue;
       const index = capturedByGridCell.get(cells.g[i]);
       if (index === undefined) continue;
-      const key = `${featureId}:${index}`;
+      const key = featureId * captured.length + index;
       overlaps.set(key, (overlaps.get(key) || 0) + 1);
     }
 
-    const matches = Array.from(overlaps, ([key, overlap]) => {
-      const [featureId, index] = key.split(":").map(Number);
-      return { featureId, index, overlap };
-    }).sort((a, b) => b.overlap - a.overlap);
+    const matches = Array.from(overlaps, ([key, overlap]) => ({
+      featureId: Math.floor(key / captured.length),
+      index: key % captured.length,
+      overlap
+    })).sort((a, b) => b.overlap - a.overlap);
 
     const takenFeatures = new Set<number>();
     const takenCaptures = new Set<number>();
