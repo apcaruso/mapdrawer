@@ -11,7 +11,7 @@
 }:
 
 buildNpmPackage (finalAttrs: {
-  pname = "fantasy-map-generator";
+  pname = "mapdrawer";
   version = (lib.importJSON ../package.json).version;
 
   src = lib.fileset.toSource {
@@ -40,7 +40,7 @@ buildNpmPackage (finalAttrs: {
       jq '(.version, .packages."".version) |= "0.0.0"' \
         ${../package-lock.json} > $out/package-lock.json
     '';
-    hash = "sha256-KFtKrsCgFELV1WkVsdE25ZaW2wdX/07NiuD/mJWy3x8=";
+    hash = "sha256-FILyUSNYiKjYXVf4osIPBsYs6uCV2QHmvo5myB2/Rhw=";
   };
 
   # the lock file is hashed with its version flattened, so the copy npm checks must match
@@ -69,15 +69,15 @@ buildNpmPackage (finalAttrs: {
   installPhase = ''
     runHook preInstall
 
-    mkdir -p $out/share/fantasy-map-generator
-    cp -r dist-electron $out/share/fantasy-map-generator/
-    cp package.json $out/share/fantasy-map-generator/
+    mkdir -p $out/share/mapdrawer
+    cp -r dist-electron $out/share/mapdrawer/
+    cp package.json $out/share/mapdrawer/
 
     install -Dm644 build/icon.png \
-      $out/share/icons/hicolor/512x512/apps/fantasy-map-generator.png
+      $out/share/icons/hicolor/512x512/apps/mapdrawer.png
 
-    makeWrapper ${lib.getExe electron_43} $out/bin/fantasy-map-generator \
-      --add-flags $out/share/fantasy-map-generator \
+    makeWrapper ${lib.getExe electron_43} $out/bin/mapdrawer \
+      --add-flags $out/share/mapdrawer \
       --add-flags "\''${NIXOS_OZONE_WL:+\''${WAYLAND_DISPLAY:+--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations}}" \
       --inherit-argv0
 
@@ -86,12 +86,12 @@ buildNpmPackage (finalAttrs: {
 
   desktopItems = [
     (makeDesktopItem {
-      name = "fantasy-map-generator";
-      exec = "fantasy-map-generator %U";
-      icon = "fantasy-map-generator";
-      desktopName = "Fantasy Map Generator";
+      name = "mapdrawer";
+      exec = "mapdrawer %U";
+      icon = "mapdrawer";
+      desktopName = "MapDrawer";
       genericName = "Fantasy Map Editor";
-      comment = "Generate and edit fantasy maps";
+      comment = "Draw and edit fantasy maps";
       categories = [
         "Graphics"
         "Education"
@@ -106,10 +106,10 @@ buildNpmPackage (finalAttrs: {
   ];
 
   meta = {
-    description = "Free web application that helps fantasy writers, game masters and cartographers create and edit fantasy maps";
-    homepage = "https://github.com/Azgaar/Fantasy-Map-Generator";
+    description = "Draw fantasy maps by hand, based on Azgaar's Fantasy Map Generator";
+    homepage = "https://github.com/apcaruso/mapdrawer";
     license = lib.licenses.mit;
-    mainProgram = "fantasy-map-generator";
+    mainProgram = "mapdrawer";
     # the wrapper starts a bare Electron; macOS wants a real .app bundle, so use the dmg release there
     platforms = lib.platforms.linux;
   };

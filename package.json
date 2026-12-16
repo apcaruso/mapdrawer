@@ -1,8 +1,8 @@
 {
-  "name": "fantasy-map-generator",
-  "productName": "Fantasy Map Generator",
+  "name": "mapdrawer",
+  "productName": "MapDrawer",
   "version": "1.153.1",
-  "description": "Azgaar's _Fantasy Map Generator_ is a free web application that helps fantasy writers, game masters, and cartographers create and edit fantasy maps.",
+  "description": "MapDrawer is a free app for drawing fantasy maps by hand, starting from an empty ocean. It is based on Azgaar's Fantasy Map Generator.",
   "homepage": "https://apcaruso.github.io/mapdrawer/",
   "bugs": {
     "url": "https://github.com/apcaruso/mapdrawer/issues"
@@ -12,7 +12,16 @@
     "url": "git+https://github.com/apcaruso/mapdrawer.git"
   },
   "license": "MIT",
-  "author": "Azgaar",
+  "author": {
+    "name": "apcaruso",
+    "url": "https://github.com/apcaruso"
+  },
+  "contributors": [
+    {
+      "name": "Max Haniyeu (Azgaar)",
+      "url": "https://github.com/Azgaar/Fantasy-Map-Generator"
+    }
+  ],
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",

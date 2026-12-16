@@ -752,6 +752,9 @@ workflow fluido e l'assenza di bug invalidanti. La "mappa casuale" completa rest
   [apcaruso.github.io/mapdrawer](https://apcaruso.github.io/mapdrawer/) a ogni push su `main`. Non riceve gli
   aggiornamenti dell'originale, per scelta.
   - L'app si chiama MapDrawer: titolo della pagina, schermata di caricamento, nome dell'app installabile.
+  - Anche i metadati del pacchetto (npm, Electron, Nix) dicono MapDrawer, con Azgaar citato come autore dell'originale.
+    L'app desktop ha un `appId` proprio (`io.github.apcaruso.mapdrawer`) e una cartella dati propria (`mapdrawer`):
+    non sostituisce né condivide le mappe con l'app desktop originale. Il file LICENSE resta quello di Azgaar.
   - Dropbox è stato tolto: funzionava solo con l'app Dropbox registrata da Azgaar. Ctrl+C non salva più su Dropbox
     e torna a copiare.
   - L'offerta della "Desktop App" è nascosta: scaricava il programma originale.

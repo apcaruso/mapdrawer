@@ -4,7 +4,7 @@ import type { MessageBoxOptions } from "electron";
 import { app, BrowserWindow, dialog, shell } from "electron";
 import { autoUpdater } from "electron-updater";
 
-const RELEASES_URL = "https://github.com/Azgaar/Fantasy-Map-Generator/releases/latest";
+const RELEASES_URL = "https://github.com/apcaruso/mapdrawer/releases/latest";
 const FIRST_CHECK_DELAY = 30_000;
 const CHECK_INTERVAL = 6 * 60 * 60 * 1000;
 const CAN_SELF_INSTALL = process.platform === "win32" || Boolean(process.env.APPIMAGE);
@@ -48,7 +48,7 @@ export function initUpdater(allowClose: () => void): void {
       defaultId: 0,
       cancelId: 1,
       title: "Update available",
-      message: `Fantasy Map Generator ${version} is available`
+      message: `${app.name} ${version} is available`
     };
 
     if (!CAN_SELF_INSTALL) {

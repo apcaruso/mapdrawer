@@ -1,5 +1,5 @@
-appId: com.azgaar.fantasy-map-generator
-copyright: Copyright © 2017-2026 Azgaar and contributors
+appId: io.github.apcaruso.mapdrawer
+copyright: Copyright © 2026 apcaruso. Based on Fantasy Map Generator, copyright © 2017-2026 Azgaar and contributors
 directories:
   output: release
   buildResources: build
@@ -9,7 +9,7 @@ files:
   - "!node_modules/**/*" # the renderer is bundled by Vite, the main process only needs Electron itself
 asar: true
 afterPack: ./scripts/adhoc-sign.mjs
-artifactName: fmg-${version}-${os}-${arch}.${ext}
+artifactName: mapdrawer-${version}-${os}-${arch}.${ext}
 mac:
   category: public.app-category.graphics-design
   target:
@@ -23,8 +23,8 @@ win:
       arch: [x64, arm64]
 linux:
   category: Graphics
-  maintainer: Azgaar <azgaar.fmg@yandex.com>
-  synopsis: Generate and edit fantasy maps
+  maintainer: apcaruso <277714870+apcaruso@users.noreply.github.com>
+  synopsis: Draw and edit fantasy maps
   target:
     - target: AppImage
       arch: [x64]
