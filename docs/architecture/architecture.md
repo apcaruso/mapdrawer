@@ -671,6 +671,14 @@ reflow. **Minimising element count is the single biggest rendering lever.**
   `#viewbox`, or through `#map` for screen units: both stay right during a flight. The browser
   keeps a layer hinted with `will-change: transform` at the scale it was last drawn, so a landing
   drops the hint for two frames (`data-zoom-landed`): without that the map can stay blurred.
+- **A frame that moves the map moves nothing else.** Chromium works the layers of the whole page
+  out again, for ms that grow with the labels on screen, whenever a frame changes more than an
+  animated transform. So, on Chromium, `#map` and `#viewbox` carry a paused animation that adds
+  nothing to their transform (`markMapMoving`); `#map` is `position: fixed`, since a scaled box in the flow stretches
+  what the page scrolls to; and what is not part of the map (scale bar, legend) is not scaled back
+  inside it during a flight, where its text would be laid out again, but hidden
+  (`data-map-pictured`) and shown as a copy in `#mapHeld`, above the map. Take off the page what
+  is no longer seen: an unseen CSS animation still has the browser make 60 frames a second.
 
 ## Controllers (listeners & cleanup)
 

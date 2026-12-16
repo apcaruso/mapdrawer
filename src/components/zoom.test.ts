@@ -10,7 +10,15 @@ import "@/generators/styles";
 import { isMapPictured, setViewportSize, setViewportTransform, viewport } from "@/components/viewport";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
 import { rn } from "@/utils/numberUtils";
-import { applyZoomBehavior, landZoom, setMapZoom, setTranslateExtent, setZoomExtent, zoomTo } from "./zoom";
+import {
+  applyZoomBehavior,
+  landZoom,
+  markMapMoving,
+  setMapZoom,
+  setTranslateExtent,
+  setZoomExtent,
+  zoomTo
+} from "./zoom";
 
 beforeEach(() => {
   document.body.innerHTML = /* html */ `
@@ -182,19 +190,65 @@ describe("smooth zoom", () => {
     expect(el("map").style.transform).toBe("translate(-500px, -300px) scale(2)");
   });
 
-  it("holds the scale bar where it is on screen and fades the vignette out", () => {
+  it("holds the scale bar still as a copy above the map, and has the page hide the original", () => {
+    el("map").setAttribute("width", "1000");
+    el("map").setAttribute("filter", "url(#filter-sepia)");
+    el("scaleBar").innerHTML = `<g id="scaleBarContent"><text>100 mi</text></g>`;
     wheel(-500);
     runFrame();
 
-    expect(el("scaleBar").style.translate).toBe("250px 150px");
-    expect(el("scaleBar").style.scale).toBe("0.5");
-    expect(el("vignette").style.opacity).toBe("0");
+    const held = el("mapHeld");
+    expect(el("map").nextElementSibling).toBe(held);
+    expect(held.getAttribute("width")).toBe("1000");
+    expect(held.getAttribute("filter")).toBe("url(#filter-sepia)");
+    expect(held.innerHTML).toBe(`<g><g><text>100 mi</text></g></g>`); // the scale bar alone, and no name twice
+    expect(document.documentElement.hasAttribute("data-map-pictured")).toBe(true);
+    expect(el("scaleBar").hasAttribute("style")).toBe(false);
+    expect(el("vignette").hasAttribute("style")).toBe(false);
+
+    wheel(-100);
+    runFrame();
+    expect(document.querySelectorAll("#mapHeld")).toHaveLength(1);
+    expect(held.isConnected).toBe(true); // one copy for the whole flight
 
     endGesture();
     runFrame();
 
-    expect(el("scaleBar").hasAttribute("style")).toBe(false);
-    expect(el("vignette").hasAttribute("style")).toBe(false);
+    expect(document.getElementById("mapHeld")).toBeNull();
+    expect(document.documentElement.hasAttribute("data-map-pictured")).toBe(false);
+  });
+
+  it("marks the map and the group that pans it as moving, with an animation that stays still", () => {
+    const cancels: ReturnType<typeof vi.fn>[] = [];
+    const animate = vi.fn(function (this: Element) {
+      const animation = { playState: "running", cancel: vi.fn(), pause: vi.fn() };
+      animation.pause.mockImplementation(() => (animation.playState = "paused"));
+      animation.cancel.mockImplementation(() => (animation.playState = "idle"));
+      cancels.push(animation.cancel);
+      return animation;
+    });
+    Element.prototype.animate = animate as unknown as typeof Element.prototype.animate;
+
+    markMapMoving();
+    expect(animate).not.toHaveBeenCalled(); // not Chromium: the trick is untried there
+
+    const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36");
+    markMapMoving();
+    expect(animate.mock.contexts.map(target => (target as Element).id)).toEqual(["map", "viewbox"]);
+    expect(animate).toHaveBeenLastCalledWith(
+      { transform: ["none", "none"] },
+      { duration: 1000, iterations: Infinity, composite: "add" }
+    );
+
+    wheel(-500);
+    runFrame();
+    expect(animate).toHaveBeenCalledTimes(2); // the marks are there already
+
+    markMapMoving(false);
+    expect(cancels.map(cancel => cancel.mock.calls.length)).toEqual([1, 1]);
+
+    Reflect.deleteProperty(Element.prototype, "animate");
+    agent.mockRestore();
   });
 
   it("keeps the flight going when a wheel step reaches the page after the gesture was given up", () => {
@@ -240,7 +294,7 @@ describe("smooth zoom", () => {
     expect(el("viewbox").getAttribute("transform")).toContain("scale(2.63");
   });
 
-  it("draws every step out when the map window does not cover the browser window", () => {
+  it("draws every step when the map window does not cover the browser window: the picture would spill out", () => {
     vi.stubGlobal("innerWidth", 1200);
     setMapZoom(4);
     wheel(250);
@@ -248,6 +302,12 @@ describe("smooth zoom", () => {
 
     expect(isMapPictured()).toBe(false);
     expect(el("viewbox").getAttribute("transform")).toContain("scale(2.82");
+
+    wheel(-250);
+    runFrame();
+
+    expect(isMapPictured()).toBe(false);
+    expect(el("viewbox").getAttribute("transform")).toContain("scale(4)");
   });
 
   it("moves the map itself on a pan", () => {

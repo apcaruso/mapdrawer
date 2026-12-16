@@ -9,6 +9,7 @@ const DEFAULT_SCALE_EXTENT: [number, number] = [1, 20];
 // how far a picture of the map is scaled before the map is drawn again: up until it blurs, down while its
 // surroundings, which are drawn as fine as the picture, stay few
 const PICTURE_REACH = { in: 4, out: 2 };
+const HELD_ID = "mapHeld"; // the copies of what a zoom in flight holds still
 const zoomBehavior = zoom<SVGSVGElement, unknown>().scaleExtent(DEFAULT_SCALE_EXTENT).interpolate(constrainedFlight);
 
 interface View {
@@ -29,6 +30,7 @@ let pendingPositionChange = false;
 let isViewChanged = false;
 let pictured: View | null = null; // the view the map on screen is drawn for, while a zoom in flight scales it
 let sharpenFrameId = 0;
+const moving = new WeakMap<Element, Animation>(); // the still animations that mark elements as moving
 
 function onZoom(event: D3ZoomEvent<SVGSVGElement, unknown>): void {
   const { k, x, y } = event.transform;
@@ -62,6 +64,7 @@ function handleZoomPerFrame(isLanding = false): void {
   pendingPositionChange = false;
   if (!didScaleChange && !didPositionChange && !(isLanding && pictured)) return;
 
+  markMapMoving(); // a map loaded since is another element
   if (isLanding || !scalePicture(didScaleChange)) drawView(didScaleChange || pictured !== null);
 
   if (didPositionChange) Layers.draw("coordinates");
@@ -101,29 +104,73 @@ function sharpen(): void {
 }
 
 /**
+ * Chromium works out the layers of the whole page again whenever a transform changes, some ms for every hundred
+ * labels on screen, unless the element is animated: then it moves the layer and nothing else. A paused animation that
+ * adds nothing to the transform is animation enough, and asks for no frames. Other browsers are left alone: the
+ * trick is untried there
+ */
+function markMoving(element: Element, isOn: boolean): void {
+  const mark = moving.get(element);
+  if (!isOn) {
+    mark?.cancel();
+    moving.delete(element);
+  } else if (mark?.playState !== "paused" && /Chrome\/\d/.test(navigator.userAgent)) {
+    const still = { transform: ["none", "none"] };
+    const animation = element.animate(still, { duration: 1000, iterations: Infinity, composite: "add" });
+    animation.pause();
+    moving.set(element, animation);
+  }
+}
+
+/** The map and the group that pans it are marked as moving while the zoom is smooth */
+export function markMapMoving(isOn = options.app.performance.zoom === "smooth"): void {
+  for (const id of ["map", "viewbox"]) {
+    const element = findEl(id);
+    if (element) markMoving(element, isOn);
+  }
+}
+
+/**
  * A zoom in flight scales the map already on screen, as a picture: the browser moves it without drawing anything,
  * and the map is drawn once, on landing. False when the map has to be drawn instead: a pan, which moves the map
- * itself, or a picture scaled too far to be looked at
+ * itself, a picture scaled too far to be looked at, or a map window inside the browser's, which the picture would
+ * spill out of
  */
 function scalePicture(didScaleChange: boolean): boolean {
-  if (options.app.performance.zoom !== "smooth" || !(pictured || didScaleChange)) return false;
+  if (options.app.performance.zoom !== "smooth" || !isWindowCovered() || !(pictured || didScaleChange)) return false;
   const drawn = pictured ?? readDrawnView();
   const stretch = viewport.scale / drawn.scale;
-  const reachOut = isWindowCovered() ? PICTURE_REACH.out : 1; // a map window inside the browser's hides its surroundings
-  if (stretch > PICTURE_REACH.in || stretch < 1 / reachOut) return false;
+  if (stretch > PICTURE_REACH.in || stretch < 1 / PICTURE_REACH.out) return false;
 
   const map = ensureEl<SVGSVGElement>("map");
+  if (!pictured) holdOverlays(map);
   pictured = drawn;
   setMapPictured(true);
 
   const [x, y] = [viewport.x - stretch * drawn.x, viewport.y - stretch * drawn.y];
   map.style.transform = `translate(${x}px, ${y}px) scale(${stretch})`;
-  // what is not part of the map stays where it is on screen. The vignette fades out instead: it covers the screen,
-  // and holding it still would have it drawn on every frame
-  const held = { translate: `${-x / stretch}px ${-y / stretch}px`, scale: String(1 / stretch) };
-  for (const overlay of getOverlays(map))
-    Object.assign(overlay.style, overlay.id === "vignette" ? { opacity: "0" } : held);
   return true;
+}
+
+/**
+ * What is not part of the map stays where it is on screen: copies of it are shown above the map, and the page hides
+ * the originals (and fades the vignette, which covers the screen) while the mark is on. Scaled back inside the map
+ * instead, their text would be laid out and drawn again on every frame
+ */
+function holdOverlays(map: SVGSVGElement): void {
+  const held = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  held.id = HELD_ID;
+  for (const name of ["width", "height", "filter"]) {
+    const value = map.getAttribute(name);
+    if (value !== null) held.setAttribute(name, value);
+  }
+  for (const overlay of getOverlays(map)) {
+    if (overlay.id !== "vignette" && overlay.firstElementChild) held.append(overlay.cloneNode(true));
+  }
+  for (const copy of held.querySelectorAll("[id]")) copy.removeAttribute("id"); // the originals keep their names
+  findEl(HELD_ID)?.remove();
+  map.after(held);
+  document.documentElement.setAttribute("data-map-pictured", "");
 }
 
 function dropPicture(): void {
@@ -132,10 +179,10 @@ function dropPicture(): void {
   setMapPictured(false);
 
   const map = ensureEl<SVGSVGElement>("map");
-  for (const element of [map, ...getOverlays(map)]) {
-    for (const property of ["transform", "translate", "scale", "opacity"]) element.style.removeProperty(property);
-    if (!element.getAttribute("style")) element.removeAttribute("style");
-  }
+  map.style.removeProperty("transform");
+  if (!map.getAttribute("style")) map.removeAttribute("style");
+  findEl(HELD_ID)?.remove();
+  document.documentElement.removeAttribute("data-map-pictured");
 }
 
 const getOverlays = (map: SVGSVGElement) => map.querySelectorAll<SVGElement>(":scope > :not(defs, #viewbox)");

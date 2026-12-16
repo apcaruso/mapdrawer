@@ -1,7 +1,7 @@
 // Quality traded for speed: five independent settings, and the presets that name common combinations
 import { Layers } from "@/components/layers";
 import type { OptionsData } from "@/components/options-schema";
-import { landZoom } from "@/components/zoom";
+import { landZoom, markMapMoving } from "@/components/zoom";
 import { TILED_LAYERS, Tiles } from "@/renderers/tiles/tiles";
 import { findEl } from "@/utils/nodeUtils";
 
@@ -57,6 +57,7 @@ export function applyPerformanceSettings(): void {
   findEl("viewbox")?.setAttribute("shape-rendering", shapeRendering);
   document.documentElement.toggleAttribute("data-smooth-zoom", zoom === "smooth");
   if (zoom !== "smooth") landZoom();
+  markMapMoving(zoom === "smooth");
   if (Tiles.isStale()) Layers.draw(...TILED_LAYERS);
 
   const halo = findEl("statesHalo");

@@ -56,6 +56,22 @@ describe("applying to the map", () => {
     expect(document.documentElement.hasAttribute("data-smooth-zoom")).toBe(false);
   });
 
+  it("marks the map as moving for the smooth zoom, and takes the mark off for the sharp one", () => {
+    const cancel = vi.fn();
+    const animate = vi.fn(() => ({ playState: "running", pause: vi.fn(), cancel }));
+    Element.prototype.animate = animate as unknown as typeof Element.prototype.animate;
+    const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36");
+
+    applyPerformanceSettings();
+    expect(animate.mock.contexts.map(target => (target as unknown as Element).id)).toEqual(["viewbox"]);
+
+    setPerformanceSetting("zoom", "sharp");
+    expect(cancel).toHaveBeenCalledTimes(1);
+
+    Reflect.deleteProperty(Element.prototype, "animate");
+    agent.mockRestore();
+  });
+
   it("draws the halos once they are wanted and none exist, and hides them otherwise", () => {
     const halo = document.getElementById("statesHalo")!;
 

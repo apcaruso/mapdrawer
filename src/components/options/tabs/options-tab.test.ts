@@ -9,6 +9,8 @@ import { toggleAssistant } from "@/services/assistant";
 vi.mock("@/components/layers", () => ({ Layers: { draw: vi.fn() } }));
 vi.mock("@/components/zoom", () => ({
   constrainZoom: vi.fn(),
+  landZoom: vi.fn(),
+  markMapMoving: vi.fn(),
   setMapZoom: vi.fn(),
   setTranslateExtent: vi.fn(),
   setZoomExtent: vi.fn()

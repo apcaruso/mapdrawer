@@ -26,7 +26,7 @@
 | 7.1 — Correzioni dalla prova d'uso | ✅ | Disegnare le nazioni e cambiare vista. Vedi sotto |
 | 8 — Generatori come assistenti | ❌ scartato | Decisione dell'utente: è uno strumento per disegnare, la generazione non serve |
 | 9 — Rifinitura | in corso | Priorità: workflow fluido e nessun bug invalidante. Vedi sotto |
-| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 avviata: motore a tasselli, con mare, terre, altimetria, costa, confini e rilievo, e zoom fluido, che durante il gesto scala la mappa già disegnata. Vedi sotto |
+| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 avviata: motore a tasselli, con mare, terre, altimetria, costa, confini e rilievo, e zoom fluido, che durante il gesto scala la mappa già disegnata senza ricalcolare i livelli della pagina. Vedi sotto |
 
 Lingua dell'interfaccia: **inglese**. Moduli nascosti: economia (beni, mercati, produzione, commercio), militare, journeys.
 
@@ -689,9 +689,9 @@ ridisegnata: il browser muove quella già disegnata, come un'immagine.
   vera su `#viewbox`, si toglie la trasformazione e la mappa viene disegnata una volta, nitida.
 - **Quanto si stira.** Ingrandita oltre 4 volte l'immagine è troppo sfocata, e rimpicciolita oltre 2 i dintorni
   da disegnare alla scala vecchia diventano troppi: in quei casi si atterra a metà volo e si riparte.
-- **Cosa resta fermo.** La barra della scala e la legenda stanno dentro `#map`: ricevono la trasformazione
-  inversa e non si muovono. La vignetta copre tutto lo schermo e tenerla ferma la farebbe ridisegnare a ogni
-  fotogramma: sfuma via durante il volo e torna all'atterraggio.
+- **Cosa resta fermo.** La barra della scala e la legenda stanno dentro `#map`: durante il volo se ne mostra una
+  copia ferma sopra la mappa (all'inizio ricevevano la trasformazione inversa: vedi "pagina ferma a riposo e volo
+  senza ricalcoli"). La vignetta copre tutto lo schermo: sfuma via durante il volo e torna all'atterraggio.
 - **Cosa aspetta l'atterraggio.** Barra della scala, dimensione delle etichette, icone ed etichette della vista
   (`ViewportLayers`), tasselli nuovi. Ognuno farebbe ridisegnare la mappa a metà volo.
 - **Puntatore.** d3 legge la posizione del puntatore attraverso `#map`, che durante il volo è scalato: la sua
@@ -701,8 +701,8 @@ ridisegnata: il browser muove quella già disegnata, come un'immagine.
   sono ancora in coda. L'atterraggio aspetta il fotogramma dopo: se arrivano altri passi il volo continua.
 - **Copie della mappa.** Salvataggio ed esportazioni atterrano prima di copiare (`landZoom`), così il file non
   contiene mai la mappa scalata.
-- **Finestra della mappa più piccola della finestra del browser.** I dintorni resterebbero nascosti: gli zoom
-  indietro vengono disegnati a ogni passo, come prima.
+- **Finestra della mappa più piccola della finestra del browser.** L'immagine scalata uscirebbe dal riquadro o
+  ne mostrerebbe i dintorni vuoti: gli zoom vengono disegnati a ogni passo, come prima.
 - **Opzione.** Options → Performance → "Zooming": Smooth (predefinito) o Sharp on every step, che è il
   comportamento di prima, senza livelli.
 
@@ -720,8 +720,10 @@ continua per 2 secondi, da scala 1 a 10 e ritorno, più 1,5 secondi dopo. Fotogr
 rasterizzazione in tutto.
 
 > **Correzione.** La colonna Smooth di questa tabella è troppo ottimista. In parte è stata misurata su una mappa
-> che dopo l'atterraggio restava disegnata a una scala più bassa, cioè sfocata, e quindi costava meno. I numeri
-> giusti, con l'atterraggio sempre nitido, sono nella sezione "rilievo a tasselli e atterraggio nitido".
+> che dopo l'atterraggio restava disegnata a una scala più bassa, cioè sfocata, e quindi costava meno. Inoltre i
+> fotogrammi di entrambe le colonne sono gonfiati: la schermata di caricamento, invisibile ma ancora animata,
+> ne faceva produrre 60 al secondo anche a mappa ferma. I numeri giusti, con l'atterraggio sempre nitido e senza
+> quei fotogrammi, sono nella sezione "rilievo a tasselli e atterraggio nitido".
 
 | Gesto | Smooth | Sharp (com'era) |
 | --- | --- | --- |
@@ -869,20 +871,22 @@ Rotella continua per 2 secondi, da scala 1 a 10 e ritorno, più 1,5 secondi dopo
 
 | Gesto | Smooth | Sharp |
 | --- | --- | --- |
-| Politica, zoom avanti | 158 fotogrammi, 2,7 s | 32, 7,3 s |
-| Politica, zoom indietro | 117, 5,2 s | 31, 7,5 s |
-| Fisica, zoom avanti | 144, 2,9 s | 38, 7,1 s |
-| Fisica, zoom indietro | 157, 4,8 s | 35, 7,2 s |
-| Politica, spostamento | 118, 4,4 s | 94, 4,8 s |
-| Fisica, spostamento | 140, 4,1 s | 84, 5,1 s |
+| Politica, zoom avanti | 84 fotogrammi, 2,5 s | 24, 7,5 s |
+| Politica, zoom indietro | 71, 5,2 s | 24, 7,9 s |
+| Fisica, zoom avanti | 88, 3,1 s | 27, 7,7 s |
+| Fisica, zoom indietro | 79, 5,6 s | 24, 7,3 s |
+| Politica, spostamento | 25–39, 3,9–5,8 s | 21, 5,1 s |
+| Fisica, spostamento | 50, 4,3 s | 27, 5,3 s |
 
-- Lo zoom fluido mostra 4 o 5 volte i fotogrammi dello zoom Sharp, con circa il 40% del lavoro in avanti e il 70%
-  indietro. Prima della correzione la tabella diceva 201 fotogrammi e 0,6–0,8 s per lo zoom avanti sulla politica:
-  quella mappa restava sfocata.
-- Nello spostamento il vantaggio dello zoom fluido è piccolo: 118 contro 94 fotogrammi sulla politica. Il browser
-  deve comunque disegnare nitide le strisce che entrano.
-- Anche Sharp è migliorato rispetto alle prime misure (23 fotogrammi e 7,7 s senza arrivare in fondo): costa,
-  confini e rilievo a tasselli rendono più leggero ogni disegno.
+- **Correzione.** Questa tabella sostituisce quella pubblicata con il rilievo (158 contro 32 fotogrammi per lo zoom
+  avanti sulla politica, 118 contro 94 per lo spostamento). Quei conteggi erano gonfiati in entrambe le colonne:
+  la schermata di caricamento, sfumata ma ancora nella pagina, faceva produrre al browser 60 fotogrammi al secondo
+  anche a mappa ferma (vedi la sezione seguente). I numeri qui sopra sono presi con quel difetto corretto e con
+  nient'altro di animato. I secondi di rasterizzazione erano giusti.
+- Lo zoom fluido mostra circa 3 volte i fotogrammi dello zoom Sharp, con un terzo del lavoro in avanti e due terzi
+  indietro.
+- Nello spostamento il vantaggio dello zoom fluido è piccolo sulla politica e netto sulla fisica. Le misure dello
+  spostamento oscillano molto da una prova all'altra (da 25 a 39 fotogrammi sulla stessa mappa).
 
 Un ridisegno completo della vista fisica, CPU di rasterizzazione per fotogramma:
 
@@ -908,13 +912,66 @@ Un ridisegno completo della vista fisica, CPU di rasterizzazione per fotogramma:
   `icon-painter.test.ts`, casi nuovi in `tile-painter.test.ts` e `zoom.test.ts`.
 
 **Limiti noti.**
-- **Lo spostamento resta caro.** Circa 4 secondi di rasterizzazione per 600 pixel a scala 4, con o senza zoom
+- **Lo spostamento resta caro.** Da 4 a 6 secondi di rasterizzazione per 600 pixel a scala 4, con o senza zoom
   fluido. È il costo dei layer ancora SVG e della composizione dei tasselli senza GPU.
 - **Icone piccole leggermente più morbide.** Sono immagini riscalate: a vista intera i tratti scuri coprono circa
   il 10% in meno che con gli elementi senza antialias.
 - **Due fotogrammi senza segnale a ogni atterraggio.** In quei due fotogrammi il browser ridisegna i livelli della
   mappa: è il costo dell'atterraggio nitido.
 - **Stati, fiumi, laghi, ghiacci e strade** sono ancora SVG. Un layer costa 55–95 ms per disegno, di cui 55 fissi.
+
+### Cosa fa lo Step 10, Fase 2: pagina ferma a riposo e volo senza ricalcoli
+
+Tre difetti trovati misurando il thread principale, non la rasterizzazione. Su Chromium ogni fotogramma in cui
+cambia qualcosa che il browser non sa spostare da solo costa un ricalcolo dei livelli di tutta la pagina
+(`PaintArtifactCompositor::Update`): circa 3 ms a 1440×900 con una mappa da 50k celle, 8–9 ms a 2560×1440, e
+cresce più in fretta del numero di etichette a schermo.
+
+**La pagina lavorava anche da ferma.** La schermata di caricamento sfumava a opacità 0 ma restava nella pagina,
+con la rosa che gira e i tre puntini che lampeggiano. Un'animazione CSS che non si vede fa comunque produrre un
+fotogramma 60 volte al secondo, ognuno con un ricalcolo completo.
+- **Rimedio** (`loading.ts`). Finita la sfumatura la schermata esce dalla pagina (`display: none`), e ci rientra
+  quando serve.
+- **Misura** (50k celle, politica, scala 4, 3 secondi senza toccare nulla): thread principale occupato per 1,1 s
+  su 3 prima, 0,26 s dopo. Quel che resta è il bagliore del pulsante delle opzioni, che si vede ed è voluto: si
+  spegne alla prima apertura del pannello, e da lì la pagina ferma non produce più fotogrammi.
+- **Effetto sulle misure.** Tutti i conteggi di fotogrammi presi finora contavano anche questi. La tabella dei
+  gesti nella sezione del rilievo è stata rifatta.
+
+**Ogni fotogramma di spostamento o di zoom ricalcolava i livelli.** Tre cause, tre rimedi (`zoom.ts`,
+`public/index.css`).
+- **Elemento non animato.** Chromium sposta un livello da solo, senza ricalcolo, soltanto se l'elemento ha
+  un'animazione della trasformazione in corso. `#map` e `#viewbox` portano ora un'animazione in pausa che non
+  aggiunge nulla alla trasformazione (`markMapMoving`): non chiede fotogrammi e non cambia ciò che si vede. Solo
+  su Chromium: sugli altri browser il trucco non è provato, e la mappa resta com'era.
+- **Area scorrevole.** La mappa ingrandita dallo zoom in volo allargava l'area a cui la pagina può scorrere, e il
+  browser ridipingeva lo sfondo del documento a ogni fotogramma. Con lo zoom fluido `#map` è `position: fixed`:
+  una scatola fissa non allarga nulla.
+- **Scala grafica e legenda.** Stanno dentro la mappa, quindi lo zoom in volo le ingrandirebbe. Prima venivano
+  rimpicciolite al contrario a ogni fotogramma, e il loro testo veniva impaginato e ridipinto ogni volta. Ora
+  durante il volo se ne mostra una copia ferma sopra la mappa (`#mapHeld`) e la pagina nasconde gli originali
+  (`data-map-pictured`). La copia sta fuori dalla mappa: non entra in salvataggi ed esportazioni, che comunque
+  fanno prima atterrare lo zoom.
+- **Misure** (50k celle, politica, 1440×900). Spostamento della mappa per 60 fotogrammi senza altro lavoro:
+  ricalcolo dei livelli da 183–190 ms a 0; a 2560×1440 da 499–571 ms a 0–11 ms. Zoom vero con la rotella, dal
+  primo passo al primo atterraggio: thread principale da 590 ms a 192 ms per 73 fotogrammi (da 8 a 2,6 ms
+  l'uno). Nitidezza dopo l'atterraggio invariata (3,29, 3,81 e 4,01).
+
+**Difetto corretto: mappa più piccola della finestra.** Con una finestra della mappa più piccola di quella del
+browser lo zoom avanti in volo ingrandiva tutta la scatola, che usciva dal suo riquadro fino all'atterraggio. Ora
+in quel caso lo zoom disegna ogni passo, in entrambi i versi.
+
+**Verifiche.** Scala grafica e legenda prima, durante e dopo il volo: stessa posizione e stesso aspetto.
+Salvataggio durante il volo, passaggio a Sharp in volo, editor dell'altimetria, finestra della mappa ridotta e
+riportata a tutto schermo: nessun errore, nessuna copia rimasta. Test nuovi in `zoom.test.ts`,
+`performance.test.ts` e `loading.test.ts`.
+
+**Limiti noti.**
+- **Lo spostamento resta il gesto debole.** Sulla vista politica il thread principale spende 25–60 ms per
+  fotogramma ad aggiornare icone, etichette, strade e fiumi che entrano nella vista.
+- **Il bagliore del pulsante delle opzioni** tiene la pagina a 60 fotogrammi leggeri al secondo finché il pannello
+  non viene aperto una volta.
+- **Durante il volo la scala grafica e la legenda non rispondono al puntatore.** Tornano a farlo all'atterraggio.
 
 ### Misure dopo lo Step 1
 

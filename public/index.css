@@ -95,10 +95,38 @@ iframe {
   will-change: opacity;
 }
 
+/* a map scaled past the window would stretch what the page can scroll to, and the browser would work the layers of
+   the whole page out again on every frame: a fixed box stretches nothing */
+[data-smooth-zoom] #map {
+  position: fixed;
+}
+
 /* the vignette fades out for a zoom in flight and back in on landing */
 [data-smooth-zoom] #vignette {
   will-change: opacity;
   transition: opacity 0.2s;
+}
+
+[data-map-pictured] #vignette {
+  opacity: 0;
+}
+
+/* what else is not part of the map is held still as a copy above it, and hidden in the map scaled under it */
+[data-map-pictured] #map > :not(defs, #viewbox, #vignette) {
+  visibility: hidden;
+}
+
+#mapHeld {
+  position: fixed;
+  top: 0;
+  left: 0;
+  fill-rule: evenodd;
+  user-select: none;
+}
+
+#mapHeld,
+#mapHeld * {
+  pointer-events: none !important;
 }
 
 /* a picture of the map scaled down shows what is around it */
