@@ -655,14 +655,17 @@ reflow. **Minimising element count is the single biggest rendering lever.**
 - **Round coordinates** (`rn`) in path data — shorter strings parse and paint faster and
   shrink saved SVG.
 - **Big shapes as tiles.** A layer of large fills, long lines or many icons (sea, land, heights,
-  coastline, borders, relief, rivers) hands them to `Tiles.show` (`renderers/tiles/`): workers paint them
+  coastline, borders, relief, rivers, routes) hands them to `Tiles.show` (`renderers/tiles/`): workers paint them
   as images, a level per zoom, shown inside the layer's own group, so order, opacity and filters
   stay as they are. The renderer still owns the shapes — it describes them as outlines with fills
   or lines, or as a list of icons with the drawings of their symbols (`readSymbol`), and draws
   them as SVG itself whenever `show` returns false (tiles off, a style or a symbol tiles cannot
   paint, the heightmap editor) and for files. An edit repaints only the tiles the changed outline
   or icons reach. A layer the pointer must find (`hit`) keeps its shapes in the group, unseen,
-  under the tiles: remove and add them with `:scope >` selectors so the tiles stay.
+  under the tiles: remove and add them with `:scope >` selectors so the tiles stay, and list
+  the groups of a layer the same way, as the tiles sit in a `g` of their own. A shape that
+  must follow the pointer at once (a river or route being edited) is left out of the tiles and
+  shown over them (`data-shaped`) until the edit ends.
 - **A zoom in flight draws nothing** (`components/zoom.ts`, option `performance.zoom`). `#viewbox`
   is a compositor layer, so a pan moves it; a zoom scales the whole `#map` by a CSS transform, as a
   picture of the view it was last drawn for, and the map is drawn once on landing. Whatever would

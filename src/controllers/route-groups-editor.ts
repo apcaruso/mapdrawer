@@ -56,7 +56,7 @@ function addLines(): void {
   ensureEl("routeGroupsEditorBody").innerHTML = "";
 
   const lines = select("#routes")
-    .selectAll<SVGGElement, unknown>("g")
+    .selectAll<SVGGElement, unknown>(":scope > g") // not the tiles inside the groups
     .nodes()
     .map(el => {
       const count = pack.routes.filter((route: Route) => route.group === el.id).length;

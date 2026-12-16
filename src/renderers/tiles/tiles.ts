@@ -84,7 +84,16 @@ interface PoolWorker {
 }
 
 /** the layers shown as tiles: drawn again when tiles are turned on or off */
-export const TILED_LAYERS: LayerId[] = ["ocean", "landmass", "heightmap", "coastline", "borders", "relief", "rivers"];
+export const TILED_LAYERS: LayerId[] = [
+  "ocean",
+  "landmass",
+  "heightmap",
+  "coastline",
+  "borders",
+  "relief",
+  "rivers",
+  "routes"
+];
 
 const TILE_MARKS = ["data-tiles", "data-tiles-hit"]; // what a group shown as tiles is told by
 const BASE_LEVEL = 0;

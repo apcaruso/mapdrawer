@@ -217,6 +217,11 @@ a {
   fill: none;
 }
 
+/* a route shown over its tiles: the one being edited or drawn, and one pointed at in a list */
+#routes > [data-tiles-hit] > path:is([data-shaped], [stroke]) {
+  visibility: visible;
+}
+
 #lakes {
   mask: url(#water);
 }

@@ -116,7 +116,7 @@ function updateRouteData(route: Route): void {
   const routeGroup = ensureEl<HTMLSelectElement>("routeGroup");
   routeGroup.options.length = 0;
   select("#routes")
-    .selectAll<HTMLElement, unknown>("g")
+    .selectAll<HTMLElement, unknown>(":scope > g") // not the tiles inside the groups
     .each(function () {
       routeGroup.options.add(new Option(this.id, this.id, false, this.id === route.group));
     });

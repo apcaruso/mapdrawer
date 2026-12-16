@@ -1,14 +1,36 @@
 // @vitest-environment jsdom
-import { beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { setViewportSize, setViewportTransform } from "@/components/viewport";
 import type { Route } from "@/generators/routes-generator";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
 
-const mocks = vi.hoisted(() => ({ layerOn: true }));
+const mocks = vi.hoisted(() => ({
+  layerOn: true,
+  tiled: false, // whether the tile engine takes the groups
+  settled: true,
+  described: new Map<string, () => SurfaceParams | null>()
+}));
 vi.mock("@/components/layers", () => ({ Layers: { isOn: () => mocks.layerOn } }));
+vi.mock("@/renderers/tiles/line-style", () => ({ getLineStyle: () => ({ stroke: "#d06324", width: 0.7 }) }));
+vi.mock("@/renderers/tiles/tiles", () => ({
+  Tiles: {
+    show: (id: string, _layer: string, describe: () => SurfaceParams | null) => {
+      mocks.described.set(id, describe);
+      const params = mocks.tiled ? describe() : null;
+      if (params && !params.group.querySelector(".tiles")) params.group.insertAdjacentHTML("beforeend", TILES);
+      return params !== null;
+    },
+    hide: (id: string) => document.querySelector(`#${id.slice(7)} > .tiles`)?.remove(),
+    isSettled: () => mocks.settled
+  }
+}));
+
+import type { SurfaceParams } from "@/renderers/tiles/tiles";
 
 import "@/generators/styles";
 import { drawRoutes, getRouteBox, redrawRoute, removeRoutes, setEditedRoute, setTempRoute } from "./draw-routes";
+
+const TILES = '<g class="tiles"><clipPath><path></path></clipPath></g>';
 
 function route(i: number, x: number, group = "roads"): Route {
   return {
@@ -24,8 +46,12 @@ function route(i: number, x: number, group = "roads"): Route {
 
 const getPath = vi.fn(({ points }: { points: number[][] }) => `M${points.map(([x, y]) => `${x},${y}`).join("L")}`);
 
+afterEach(() => vi.unstubAllGlobals());
+
 beforeEach(() => {
-  mocks.layerOn = true;
+  Object.assign(mocks, { layerOn: true, tiled: false, settled: true });
+  mocks.described.clear();
+  styles.routes.groups.roads.attrs.filter = null;
   document.body.innerHTML = /* html */ `<svg id="map">
       <g id="routes"><g id="roads"></g><g id="trails"></g><g id="searoutes"></g></g>
     </svg>`;
@@ -139,4 +165,81 @@ test("viewport rendering leaves a disabled layer empty", () => {
   mocks.layerOn = true;
   ViewportLayers.renderNow();
   expect(document.getElementById("route1")).not.toBeNull();
+});
+
+test("the tiles are told the routes of each group as one line, and the shapes in view stay for the pointer", () => {
+  mocks.tiled = true;
+  drawRoutes();
+
+  expect(mocks.described.get("routes-roads")!()).toMatchObject({
+    shapes: [["routes:roads", "M0,10L40,50M500,10L540,50"]],
+    ops: [{ shape: "routes:roads", stroke: "#d06324", width: 0.7 }],
+    hit: "stroke"
+  });
+  expect(mocks.described.get("routes-searoutes")!()).toBeNull(); // no route, no tiles
+  expect(Array.from(document.getElementById("roads")!.children, child => child.id || child.tagName)).toEqual([
+    "g",
+    "route1"
+  ]);
+
+  styles.routes.groups.roads.attrs.filter = "url(#blur1)";
+  expect(mocks.described.get("routes-roads")!()).toBeNull(); // a filter works on the shapes
+});
+
+test("the tiles of a group stay through a pan, a redraw and an erase of the routes", () => {
+  mocks.tiled = true;
+  drawRoutes();
+  const tiles = document.querySelector("#roads > .tiles");
+
+  setViewportTransform(1, -500, 0);
+  ViewportLayers.renderNow();
+  drawRoutes();
+  expect(document.querySelector("#roads > .tiles")).toBe(tiles);
+  expect(document.getElementById("roads")!.firstElementChild).toBe(tiles);
+  expect(tiles!.querySelector("path")).not.toBeNull(); // the path of its clip is no route
+  expect(document.querySelectorAll("#roads > path")).toHaveLength(1);
+
+  removeRoutes();
+  expect(document.querySelectorAll("#routes > g")).toHaveLength(3);
+  expect(document.querySelectorAll("#routes path, #routes .tiles")).toHaveLength(0);
+});
+
+test("the route being edited or drawn is a shape over the tiles, which leave the edited one out", () => {
+  vi.stubGlobal("requestAnimationFrame", vi.fn());
+  const runFrame = () =>
+    vi
+      .mocked(requestAnimationFrame)
+      .mock.calls.splice(0)
+      .forEach(([callback]) => void callback(0));
+  const getTiled = () => mocks.described.get("routes-roads")!()!.shapes;
+  mocks.tiled = true;
+  drawRoutes();
+
+  setEditedRoute(1);
+  expect(getTiled()).toEqual([["routes:roads", "M500,10L540,50"]]);
+  expect(document.getElementById("route1")!.hasAttribute("data-shaped")).toBe(true);
+
+  setTempRoute({
+    group: "roads",
+    points: [
+      [0, 0, 1],
+      [10, 10, 2]
+    ]
+  });
+  expect(document.getElementById("routeTemp")!.hasAttribute("data-shaped")).toBe(true);
+  setTempRoute(null);
+
+  const clone = document.getElementById("map")!.cloneNode(true) as SVGSVGElement;
+  ViewportLayers.renderTo(clone);
+  expect(clone.querySelector("[data-shaped]")).toBeNull(); // a file tells nothing of the editing
+
+  mocks.settled = false; // the tiles have the route back, but do not show it yet
+  setEditedRoute(null);
+  expect(getTiled()).toEqual([["routes:roads", "M0,10L40,50M500,10L540,50"]]);
+  runFrame();
+  expect(document.getElementById("route1")!.hasAttribute("data-shaped")).toBe(true);
+
+  mocks.settled = true;
+  runFrame();
+  expect(document.getElementById("route1")!.hasAttribute("data-shaped")).toBe(false);
 });

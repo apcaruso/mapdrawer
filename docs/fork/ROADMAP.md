@@ -26,7 +26,7 @@
 | 7.1 — Correzioni dalla prova d'uso | ✅ | Disegnare le nazioni e cambiare vista. Vedi sotto |
 | 8 — Generatori come assistenti | ❌ scartato | Decisione dell'utente: è uno strumento per disegnare, la generazione non serve |
 | 9 — Rifinitura | in corso | Priorità: workflow fluido e nessun bug invalidante. Vedi sotto |
-| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 avviata: motore a tasselli, con mare, terre, altimetria, costa, confini, rilievo e fiumi, e zoom fluido, che durante il gesto scala la mappa già disegnata senza ricalcolare i livelli della pagina; lo spostamento prepara in anticipo ciò che sta per entrare nella vista. Vedi sotto |
+| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 avviata: motore a tasselli, con mare, terre, altimetria, costa, confini, rilievo, fiumi e strade, e zoom fluido, che durante il gesto scala la mappa già disegnata senza ricalcolare i livelli della pagina; lo spostamento prepara in anticipo ciò che sta per entrare nella vista. Vedi sotto |
 
 Lingua dell'interfaccia: **inglese**. Moduli nascosti: economia (beni, mercati, produzione, commercio), militare, journeys.
 
@@ -1020,7 +1020,7 @@ nitido, tasti freccia: margini giusti, nessun errore. Test nuovi in `viewport-re
   poco dalle strade, nulla dalle etichette. Il rimedio è portare fiumi e strade ai tasselli.
 - **Un cambio di verso brusco** trova preparato solo il margine di 80 pixel da quel lato, come prima.
 
-### Cosa fa lo Step 10, Fase 2: fiumi a tasselli e aggiornamenti che toccano solo ciò che cambia
+### Cosa fa lo Step 10, Fase 2: fiumi e strade a tasselli, aggiornamenti che toccano solo ciò che cambia
 
 **Il problema.** Misurato che cosa costa al browser un aggiornamento degli elementi della vista, layer per layer
 (50k celle, politica, scala 4, mappa ferma, entrano gli elementi di 480 pixel in più): quante piastrelle del
@@ -1030,15 +1030,16 @@ livello della mappa ridisegna, e in quanto tempo di rasterizzazione.
 |---|---|---|
 | Fiumi (33 elementi) | 60 piastrelle, 450–750 ms | 0 |
 | Icone delle città (103) | 47, 478 ms | 21, 80–95 ms |
-| Strade (82) | 24, 160 ms | 24, 160 ms |
+| Strade (82) | 24, 160 ms | 0 |
 | Etichette e segnalini (216) | in un livello a parte, 6 ms | uguale |
-| Tutti insieme | 100, 630 ms | 64, 122 ms |
+| Tutti insieme | 100, 630 ms | 61, 89 ms |
 
 60 piastrelle sono tutta la mappa in vista e i suoi dintorni. Le cause:
 - **Fiumi.** Il gruppo dei fiumi ha la maschera delle terre. Ogni fiume che entra o esce cambia il riquadro del
   gruppo, e il browser ridisegna tutto ciò che la maschera copre. Senza maschera le piastrelle sono 18, con le
   forme non visibili nessuna.
 - **Icone delle città.** Ogni aggiornamento riscriveva tutte le icone della vista, anche quelle rimaste.
+- **Strade.** Una strada che entra fa ridisegnare tutto il suo riquadro, che per una strada lunga è grande.
 
 **Rimedi.**
 - **Fiumi a tasselli** (`draw-rivers.ts`). Ogni fiume è un riempimento, e la maschera delle terre è dipinta nei
@@ -1046,6 +1047,11 @@ livello della mappa ridisegna, e in quanto tempo di rasterizzazione.
   puntatore le trovi (`hit: "fill"`). Il fiume aperto nell'editor è una forma sopra i tasselli, che lo lasciano
   fuori: segue il trascinamento subito, e resta una forma finché i tasselli non lo mostrano di nuovo. Il contorno
   rosso dall'elenco dei fiumi e i colori dei bacini funzionano come prima. Con un filtro i fiumi restano forme.
+- **Strade a tasselli** (`draw-routes.ts`). Le strade di ogni gruppo sono una linea sola nei tasselli del gruppo,
+  con il suo tratteggio; le forme in vista restano per il puntatore. La strada aperta nell'editor e quella in
+  disegno nel creatore sono forme sopra i tasselli, come il fiume. Un gruppo con filtro o maschera resta a forme.
+  Gli elenchi dei gruppi di strade leggono solo i figli di `#routes`: dentro ogni gruppo ora c'è anche il gruppo
+  dei tasselli.
 - **Icone delle città** (`draw-burg-icons.ts`). Un'icona che resta tiene il suo elemento: si toccano solo quelle
   che entrano, escono o cambiano. Gruppi cambiati o attributi lasciati da altri fanno riscrivere tutto, come prima.
 - **I tasselli seguono l'anticipo** (`viewport-renderer.ts`, `tiles.ts`). Con l'anticipo gli aggiornamenti sono
@@ -1054,21 +1060,30 @@ livello della mappa ridisegna, e in quanto tempo di rasterizzazione.
   sono tutti pronti: ogni gruppo di tasselli mostrato fa ridisegnare la vista una volta.
 
 **Come cambia l'aspetto.** I tasselli sfumano i bordi, le forme no. I fiumi sottili, che a vista intera erano
-puntini scuri, sono linee continue e più chiare.
+puntini scuri, sono linee continue e più chiare. Le strade hanno i trattini negli stessi punti, con i bordi
+sfumati.
 
-**Misure** (stesso spostamento di 600 pixel a scala 4, zoom fluido):
+**Misure** (stessi gesti di prima, zoom fluido, da 2 a 4 prove l'una):
 
-| | Solo anticipo | Con fiumi a tasselli e icone |
+| | Solo anticipo | Con fiumi, strade e icone |
 |---|---|---|
-| Politica: fotogrammi mostrati | 58 | 57–62 |
-| Politica: rasterizzazione in tutto | 1,5–2,0 s | 1,4–2,1 s |
-| Politica: intervallo più lungo | 269–289 ms | 194–239 ms |
-| Fisica: fotogrammi mostrati | 63 | 63 |
-| Fisica: rasterizzazione in tutto | 1,4 s | 1,1 s |
-| Fisica: intervallo più lungo | 234 ms | 220 ms |
+| Spostamento, politica: fotogrammi mostrati | 58 | 59–61 |
+| Spostamento, politica: rasterizzazione | 1,5–2,0 s | 1,4–2,0 s |
+| Spostamento, politica: intervallo più lungo | 269–289 ms | 270–462 ms |
+| Spostamento, fisica: fotogrammi mostrati | 63 | 54–57 |
+| Spostamento, fisica: rasterizzazione | 1,4 s | 1,3–1,6 s |
+| Spostamento, fisica: intervallo più lungo | 234 ms | 306–353 ms |
+| Zoom indietro, politica: fotogrammi, rasterizzazione | 68–71, 5,0–5,5 s | 83–88, 4,7–4,8 s |
+| Zoom avanti, politica: fotogrammi, rasterizzazione | 84–89, 2,5–2,8 s | 87, 2,8–3,3 s |
 
-Il gesto guadagna meno dei singoli aggiornamenti: le pause rimaste vengono dai tasselli nuovi e dalle strade
-(vedi i limiti).
+- **Lo zoom indietro guadagna**: circa un quinto di fotogrammi in più, e il thread principale scende da 2,2 a
+  1,7–2,0 s.
+- **Lo spostamento intero non migliora su questa macchina, e la pausa più lunga si allunga.** Con i soli fiumi a
+  tasselli era a 57–62 fotogrammi e 194–239 ms. Ogni layer portato ai tasselli toglie lavoro agli aggiornamenti e
+  ne aggiunge ai tasselli: più immagini da dipingere e da mostrare a ogni tratto di anticipo. Qui i processori
+  sono 4 e i tre worker che dipingono tolgono tempo al browser mentre ridisegna (con un worker solo le pause
+  all'aggiornamento scendono da 138–246 a 95–169 ms), e ogni gruppo di tasselli mostrato ridisegna la vista.
+  Con più processori e una GPU il conto è diverso, e non è misurato.
 
 **Verifiche** (50k celle, tasselli accesi).
 - Tasselli contro forme, stessa vista: differenze solo lungo i bordi dei fiumi (2.384 pixel su 1,3 milioni oltre
@@ -1080,17 +1095,25 @@ Il gesto guadagna meno dei singoli aggiornamenti: le pause rimaste vengono dai t
   editor dell'altimetria: nessun errore, e l'immagine torna identica pixel per pixel.
 - Salvataggio `.map` e copia della mappa intera per l'esportazione: tutti i 607 fiumi come forme visibili, con la
   maschera, senza tasselli né attributi del motore.
-- Test nuovi in `draw-rivers.test.ts`, `draw-burg-icons.test.ts`, `tile-painter.test.ts`,
+- Strade: tasselli e forme hanno i trattini negli stessi punti (differenze solo sui bordi: 4.475 pixel su 1,3
+  milioni oltre 24 livelli a scala 4). Clic su una strada, trascinamento di un punto di controllo, chiusura
+  dell'editor, strada in disegno, contorno dall'elenco, colore di un gruppo, filtro messo e tolto, layer spento e
+  riacceso, editor dell'altimetria: nessun errore, e l'immagine torna identica. I gruppi offerti dall'editor sono
+  i tre di prima. Salvataggio e copia per l'esportazione: 1.124 strade come forme, senza tasselli.
+- Test nuovi in `draw-rivers.test.ts`, `draw-routes.test.ts`, `draw-burg-icons.test.ts`, `tile-painter.test.ts`,
   `viewport-renderer.test.ts`.
 
 **Limiti noti.**
 - **Ogni gruppo di tasselli mostrato fa ancora ridisegnare la vista.** Dove compare un tassello fine il livello
   di base va nascosto, e il ritaglio che lo fa copre tutta la mappa: cambiarlo ridisegna tutto. Ora succede una
   volta per tratto di anticipo, non a ogni arrivo. Il rimedio è un ritaglio per cella.
-- **Le strade** fanno ancora ridisegnare 24 piastrelle per aggiornamento: vanno portate ai tasselli.
+- **Troppi tasselli per cella.** Ogni gruppo ha i suoi: 13 immagini per cella sulla politica. Confini, strade e
+  costa stanno uno sopra l'altro senza nulla in mezzo, e potrebbero stare nello stesso tassello: 7 immagini
+  diventerebbero 1. È il passo che dovrebbe far guadagnare lo spostamento.
 - **Mentre i tasselli arrivano**, ognuno costa al thread principale un ricalcolo dei livelli: circa 2 ms per
   fotogramma di spostamento, contro 0,4 di prima.
-- **Il fiume aperto nell'editor** è una forma senza sfumatura dei bordi: appare un po' più netto degli altri.
+- **Il fiume o la strada aperti nell'editor** sono forme senza sfumatura dei bordi: appaiono un po' più netti
+  degli altri.
 - **Difetto trovato e non corretto.** Scrivere lo stile delle etichette da zoomati riporta le etichette alla
   grandezza di scala 1 fino allo zoom successivo. Non dipende da questo lavoro.
 
