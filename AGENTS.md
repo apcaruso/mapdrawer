@@ -4,4 +4,4 @@ For deeper knowledge, consult the `docs/` directory, especially `docs/domain/glo
 
 Keep comments short and to the point. Don't repeat information that is in docs. Prefer one-liners or no comments.
 
-Never credit Claude: commits carry no `Co-Authored-By` or `Claude-Session` trailer for Claude, pull requests no "Generated with Claude Code" line, and commits are authored by the repository owner, not Claude (if git's user is Claude, commit as `git log -1 --author=Alessandro --format='%an <%ae>'`).
+Never credit Claude: commits carry no `Co-Authored-By` or `Claude-Session` trailer for Claude, and pull requests no "Generated with Claude Code" line.
