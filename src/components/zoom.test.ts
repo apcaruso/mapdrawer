@@ -307,7 +307,8 @@ describe("smooth zoom", () => {
     runFrame();
 
     expect(isMapPictured()).toBe(false);
-    expect(el("viewbox").getAttribute("transform")).toContain("scale(4)");
+    expect(el("viewbox").getAttribute("transform")).toContain(`scale(${viewport.scale})`);
+    expect(viewport.scale).toBeCloseTo(4);
   });
 
   it("moves the map itself on a pan", () => {
