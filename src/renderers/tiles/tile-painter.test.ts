@@ -128,6 +128,23 @@ describe("paintTile", () => {
     ]);
   });
 
+  it("covers the edge of a fill that has others beside it, a pixel wide", () => {
+    const { painter, log } = createPainter({ realm: { near, far } });
+    paintTile([{ shape: "realm", fill: "#c00", joined: true }], tile, map, painter);
+    expect(log.slice(2)).toEqual([
+      "1: fill near #c00 1 source-over",
+      "line of realm in 255 -1 513 257",
+      "1: dash ",
+      "1: line near #c00 0.5 butt round 10 1 source-over"
+    ]);
+  });
+
+  it("leaves the edge of a faint fill alone: the line would show over it", () => {
+    const { painter, log } = createPainter({ realm: { near } });
+    paintTile([{ shape: "realm", fill: "#c00", alpha: 0.5, joined: true }], tile, map, painter);
+    expect(log.slice(2)).toEqual(["1: fill near #c00 0.5 source-over"]);
+  });
+
   it("counts the shift when it tells whether an outline reaches the tile", () => {
     const { painter } = createPainter({ land: { edge: { x0: 100, y0: 10, x1: 250, y1: 90 } } });
     expect(paintTile([{ shape: "land", fill: "#eee" }], tile, map, painter)).toBeNull();

@@ -106,7 +106,11 @@ export const TILED_LAYERS: LayerId[] = [
   "borders",
   "relief",
   "rivers",
+  "biomes",
+  "religions",
+  "cultures",
   "states",
+  "provinces",
   "routes",
   "lakes",
   "ice"
@@ -361,6 +365,12 @@ function isSettled(): boolean {
       surface.level === viewLevel &&
       [...surface.tiles.values()].every(tile => tile.shown === tile.wanted || !isWanted(surface, tile))
   );
+}
+
+/** Run once they do: what stands in for a layer meanwhile, a preview or its own shapes, is taken away then */
+function whenSettled(run: () => void): void {
+  if (isSettled()) run();
+  else requestAnimationFrame(() => whenSettled(run));
 }
 
 const isWanted = (surface: Surface, tile: Tile): boolean => tile.level === BASE_LEVEL || tile.level === surface.level;
@@ -816,4 +826,4 @@ ViewportLayers.register({
   isRaster: true
 });
 
-export const Tiles = { isOn, show, hide, setShape, isStale, strip, isSettled, anchor };
+export const Tiles = { isOn, show, hide, setShape, isStale, strip, isSettled, whenSettled, anchor };

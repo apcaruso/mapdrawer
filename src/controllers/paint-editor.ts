@@ -12,6 +12,7 @@ import {
   removePaintOverlayCells,
   updatePaintOverlay
 } from "@/renderers/overlays/paint-overlay";
+import { Tiles } from "@/renderers/tiles/tiles";
 import type { Point } from "@/types/global";
 import { ensureEl } from "@/utils";
 
@@ -582,7 +583,10 @@ function applyLive(): void {
   const cells = [...activeState.changes.keys()];
   applyChanges(activeState);
   activeState.changes.clear();
-  removePaintOverlayCells(cells);
+  // the preview stays until the tiles show the stroke: the layer would show as it was under it meanwhile
+  Tiles.whenSettled(() => {
+    if (state === activeState) removePaintOverlayCells(cells.filter(cell => !activeState.changes.has(cell)));
+  });
 }
 
 function cleanup(): void {

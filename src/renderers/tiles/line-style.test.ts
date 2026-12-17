@@ -37,6 +37,20 @@ describe("getLineStyle", () => {
     expect(lineOf({ strokeDasharray: "0px, 0px" })).not.toHaveProperty("dash");
   });
 
+  it("draws the line of a shape that sets its own stroke and width, the rest as the group has it", () => {
+    vi.stubGlobal("getComputedStyle", () => ({ ...plain, stroke: "none", strokeDasharray: "2px, 1px" }));
+    expect(getLineStyle({} as Element, { stroke: "#c00", width: 3 })).toEqual({
+      stroke: "#c00",
+      width: 3,
+      alpha: 1,
+      dash: [2, 1],
+      cap: "butt",
+      join: "round"
+    });
+    expect(getLineStyle({} as Element, { stroke: "url(#hatch)", width: 3 })).toBeUndefined();
+    expect(getLineStyle({} as Element, { stroke: "#c00", width: 0 })).toBeNull();
+  });
+
   it("is null for a group that draws no line", () => {
     expect(lineOf({ stroke: "none" })).toBeNull();
     expect(lineOf({ strokeWidth: "0px" })).toBeNull();

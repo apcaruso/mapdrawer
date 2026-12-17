@@ -14,7 +14,6 @@ import { Layers } from "@/components/layers";
 import { clearMainTip, tip } from "@/components/tooltips";
 import { applyDefaultViewboxEvents } from "@/components/viewbox-events";
 import type { State } from "@/generators/states-generator";
-import { tileStates } from "@/renderers/draw-states";
 import { EmblemRenderer } from "@/renderers/emblems/renderer";
 import { recolorFillPaths } from "@/renderers/isoline-fills";
 import { downloadFile, getFileName } from "@/utils";
@@ -298,7 +297,6 @@ function showStateRelations(): void {
       .select(`#state-border${state.i}`)
       .attr("stroke", d3Color(color)!.darker().hex());
   }
-  tileStates();
 }
 
 function selectStateOnMapClick(this: SVGElement, event: MouseEvent): void {

@@ -1434,6 +1434,95 @@ esportazione: nessun errore.
   prima, senza guadagno.
 - **Nessuna misura con una GPU.**
 
+### Cosa fa lo Step 10, Fase 2: province, culture, religioni e biomi a tasselli
+
+**Il problema.** Nelle viste province, culture, religioni e biomi le aree erano ancora forme SVG tagliate dalla
+maschera della terra: a ogni ridisegno della vista il browser le ridisegnava da capo, come faceva con gli stati.
+In più, con gli stati a tasselli, il pennello degli stati mostrava per un attimo il colore di prima al rilascio:
+l'anteprima spariva subito, i tasselli seguivano dopo.
+
+**Rimedio.** Le cinque viste ad aree passano dallo stesso codice (`isoline-fills.ts`).
+- **`drawFillPaths`** mette le aree nel loro gruppo e le mostra a tasselli. Le forme restano nel gruppo senza
+  riempimento: gli editor le leggono, e gli aloni degli stati sono ritagliati su di loro.
+- **`describeFills`** descrive ai worker ciò che il gruppo disegna: ogni area riempita nel suo ordine, il
+  contorno che il gruppo dà a tutte (culture e religioni), le righe che chiudono i vuoti con tratteggio e
+  terminali del gruppo, e il taglio della maschera della terra.
+- **Un'area ricolorata o tolta sul posto** (`recolorFillPaths`, `removeFillPaths`) rifà i tasselli da sola, una
+  volta per tutte le aree cambiate insieme. L'editor della diplomazia non richiama più nulla.
+- **Il contorno che un editor dà a un'area** (riga puntata negli editor di culture, religioni, province e biomi)
+  resta una forma e si vede sopra i tasselli, tagliato dalla terra (regole in `index.css`).
+- **Giunzioni** (`joined` in `tile-painter.ts`). Due riempimenti sfumati affiancati coprono ciascuno metà dei
+  pixel di confine: lì si vedeva un quarto di ciò che sta sotto, una riga chiara fra due aree. Ogni area è
+  dipinta con una riga del suo colore larga un pixel del tassello lungo il bordo, che li copre interi.
+- **Filtri.** Uno che legge l'alfa (ombra) lascia le aree a forme. Un altro (*splotch*, sfocatura) lavora sui
+  tasselli, con la maschera lasciata al gruppo. Per le province il filtro sta sul gruppo che le contiene.
+- **Un colore a tratteggio** (`url(#hatch…)`) lascia il gruppo a forme: è un motivo della pagina.
+- **L'anteprima del pennello** (`paint-editor.ts`) resta finché i tasselli non mostrano la pennellata
+  (`Tiles.whenSettled`). Vale per i cinque pennelli. Lo stesso aggancio sostituisce quello dei ghiacci.
+- **Due difetti degli stati a tasselli, corretti.** Uno stato a tratteggio era dipinto con il colore dello stato
+  precedente. La maschera della terra restava anche sul gruppo, applicata dal browser a ogni ridisegno: la regola
+  che la toglie perdeva contro quelle per id.
+- **Difetto già presente, corretto.** Nell'editor dei biomi, lasciata una riga, il bioma teneva un contorno.
+
+**Come cambia l'aspetto.** I confini fra le aree sono sfumati invece che a scalini, come con l'opzione di
+disegno più curato. Il confine fra due aree cade fino a mezzo pixel del tassello più in là. Tasselli contro
+forme sfumate a scala 3, cinque viste, quindici stili: al più 233 pixel oltre 64 livelli su 255 (biomi a opacità
+piena). Sulla politica, contro il commit precedente: differenze entro 41 livelli.
+
+**Misure** (50k celle, prove alternate tra il commit precedente e questo codice).
+
+| | Prima | Dopo |
+|---|---|---|
+| Un ridisegno della vista ferma, culture, a scala 1 / 3 / 10: rasterizzazione | 187–204 / 224–236 / 185–190 ms | 123–129 / 146–207 / 124–141 ms |
+| Lo stesso, biomi | 240–255 / 198–237 / 206–215 ms | 121–138 / 152–169 / 126–135 ms |
+| Lo stesso, province | 239–253 / 157–159 / 134–135 ms | 161 / 141–164 / 115–131 ms |
+| Lo stesso, religioni | 198–214 / 200–238 / 140–162 ms | 137–147 / 138 / 134–143 ms |
+| Lo stesso, politica | 187–195 / 171–176 / 128–135 ms | 137–151 / 149–161 / 144–147 ms |
+| Zoom avanti da scala 1 a 10, culture / biomi / province: rasterizzazione | 2,2–2,4 / 2,3–2,4 / 1,5–1,7 s | 1,5–1,9 / 2,0–2,2 / 1,7–1,8 s |
+| Zoom avanti: attesa al primo atterraggio | 178–202 / 146–204 / 165–167 ms | 86–104 / 112–184 / 143–153 ms |
+| Zoom avanti: attesa all'ultimo atterraggio | 246–312 / 278–338 / 164–179 ms | 298–300 / 237–293 / 226–300 ms |
+| Zoom avanti: lavoro del thread principale per i fotogrammi | 689–798 / 598–687 / 668–696 ms | 578–710 / 732–745 / 666–717 ms |
+| Zoom indietro: rasterizzazione | 3,7–4,1 / 3,4–5,5 / 2,9–3,1 s | 2,8 / 2,4–2,9 / 2,5–2,8 s |
+| Zoom indietro: attese agli atterraggi | 171–217 / 143–299 / 113–234 ms | 98–263 / 99–258 / 93–203 ms |
+| Zoom indietro: fotogrammi mostrati | 62–72 / 67–79 / 76–90 | 77 / 84–85 / 77–85 |
+| Zoom indietro: lavoro del thread principale per i fotogrammi | 1,5–1,9 / 1,3–1,7 / 1,3–1,6 s | 1,2 / 1,0–1,4 / 1,2–1,3 s |
+| Spostamento: rasterizzazione | 440–519 / 254–312 / 189–211 ms | 204–221 / 197–235 / 141–209 ms |
+| Spostamento: fotogrammi mostrati | 63 / 61–64 / 63 | 62–63 / 63 / 62–63 |
+| Spostamento: lavoro del thread principale per i fotogrammi | 483–568 / 451–461 / 524–611 ms | 488–603 / 413–493 / 554–556 ms |
+
+- **Un ridisegno a mappa intera costa da un terzo a metà in meno** nelle quattro viste nuove. Anche la politica
+  scende a scala 1 e 3: la maschera della terra non è più applicata dal browser agli stati.
+- **L'ultimo atterraggio dello zoom avanti sulle province è più lungo**, 226–300 ms contro 164–179: le immagini
+  del livello finale entrano nello stesso fotogramma, e ora ci sono anche quelle delle province.
+- **Nello zoom avanti sui biomi il thread principale lavora di più**, 732–745 ms contro 598–687.
+- **Politica a scala 10**: 144–147 ms contro 128–135, due prove per parte.
+- Due prove per ogni misura: gli intervalli sono i due valori.
+
+**Verifiche** (50k celle, tasselli accesi).
+- **Per ognuna delle cinque viste.** Tasselli contro forme a mappa intera e a scala 4 e 12. Area ricolorata,
+  tolta, puntata. Opacità, contorno, tratteggio del contorno. Filtri *splotch*, sfocatura, ombra. Colore a
+  tratteggio e ritorno. Layer spento e riacceso. Salvataggio `.map` con tutte le forme e senza tasselli né
+  segni, copia per l'esportazione con i riempimenti. Editor dell'altimetria.
+- **Pennelli** di stati, province, culture, religioni e biomi: nessun fotogramma con il colore di prima dopo il
+  rilascio, colore definitivo 170–425 ms dopo.
+- **Editor** di culture, religioni, province e biomi: la riga puntata contorna la sua area sopra i tasselli.
+- **Giunzioni.** Con la terra color magenta sotto le culture, pixel dove traspare nettamente: 485 senza la riga
+  di bordo, 0 con, come le forme, a scala 1, 3 e 10.
+- **Stili.** I quindici stili dell'app nelle cinque viste, tasselli contro forme e contro forme sfumate.
+- **Il resto.** Con i tasselli fermi a layer spento l'anteprima e i ghiacci non restano appesi. Le prove di
+  ghiacci, laghi, tasselli, linee, fiumi, strade ed esportazione: nessun errore. Zoom con i worker rallentati e
+  tasselli contro forme sull'insieme dei layer: come prima.
+- Test nuovi in `isoline-fills.test.ts`, `tile-painter.test.ts` e `line-style.test.ts`.
+
+**Limiti noti.**
+- **Dopo una pennellata o un ricolore** i tasselli seguono in 0,2–0,4 s; nel frattempo resta l'anteprima.
+- **Con un colore a tratteggio o un'ombra** il gruppo resta a forme, con il costo di prima.
+- **Stile *cinderwood*, già presente.** Le decorazioni dell'oceano (bande costiere e onde, forme con maschere
+  annidate) costano 1,5–3,7 s a ogni ridisegno intero in questo ambiente, con o senza tasselli. Con i tasselli
+  spenti, nella vista biomi, la pagina smette di rispondere per minuti: riprodotto uguale sul commit precedente.
+  Sono il prossimo candidato per i tasselli.
+- **Provato su Chromium, nessuna misura con una GPU.**
+
 ### Misure dopo lo Step 1
 
 Dev server, Chromium headless.

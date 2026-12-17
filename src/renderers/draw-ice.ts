@@ -30,13 +30,7 @@ export function setIceEdited(edited: boolean): void {
   const group = document.getElementById("ice");
   group?.toggleAttribute("data-shaped", !edited);
   tile();
-  handBack();
-}
-
-function handBack(): void {
-  if (isEdited) return;
-  if (!Tiles.isSettled()) return void requestAnimationFrame(handBack);
-  document.getElementById("ice")?.removeAttribute("data-shaped");
+  Tiles.whenSettled(() => !isEdited && group?.removeAttribute("data-shaped"));
 }
 
 /** Show the ice as tiles where it can be. The tiles go under the polygons, which stay for the pointer to find */

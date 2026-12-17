@@ -12,6 +12,7 @@ export interface FillOp {
   rule?: CanvasFillRule; // evenodd unless told
   dx?: number;
   dy?: number;
+  joined?: boolean; // one of several side by side: painted half a pixel past its outline, see paintFill
 }
 
 /** A line drawn along the outlines of a shape, the way SVG strokes them */
@@ -144,7 +145,7 @@ export function paintTile(ops: PaintOp[], tile: Tile, map: MapSize, painter: Pai
 /** false when the op leaves the tile as it was */
 function paintOp(canvas: Canvas2D, op: FillOp | LineOp | IconOp, tile: Tile, box: Box, painter: Painter): boolean {
   if ("stroke" in op) return paintLine(canvas, op, box, painter);
-  if (!("icons" in op)) return paintFill(canvas, op, box, painter);
+  if (!("icons" in op)) return paintFill(canvas, op, box, painter, 1 / getDensity(tile.level));
   canvas.globalCompositeOperation = "source-over";
   canvas.globalAlpha = 1;
   return painter.paintIcons(canvas, op.icons, box, getDensity(tile.level));
@@ -166,7 +167,7 @@ function createLayer(tile: Tile, { width, height }: MapSize, painter: Painter, m
   return canvas;
 }
 
-function paintFill(canvas: Canvas2D, op: FillOp, box: Box, painter: Painter): boolean {
+function paintFill(canvas: Canvas2D, op: FillOp, box: Box, painter: Painter, pixel = 0): boolean {
   const { shape, dx = 0, dy = 0 } = op;
   let path: Path2D | null = null;
   if (shape !== undefined) {
@@ -186,6 +187,19 @@ function paintFill(canvas: Canvas2D, op: FillOp, box: Box, painter: Painter): bo
     canvas.fill(path, op.rule ?? "evenodd");
     canvas.translate(-dx, -dy);
   } else canvas.fill(path, op.rule ?? "evenodd");
+
+  // two fills side by side, smoothed, each cover half of the pixels between them: a quarter of what is under them
+  // would show there. A line of the same colour along the outline covers them whole
+  const isWhole = shape !== undefined && !op.cut && !dx && !dy && (op.alpha ?? 1) === 1;
+  const edge = op.joined && isWhole ? painter.getLine(shape, box, false) : null;
+  if (edge) {
+    canvas.strokeStyle = op.fill;
+    canvas.lineWidth = pixel;
+    canvas.lineCap = "butt";
+    canvas.lineJoin = "round";
+    canvas.setLineDash([]);
+    canvas.stroke(edge);
+  }
   return true;
 }
 

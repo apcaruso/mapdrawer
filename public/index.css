@@ -194,8 +194,7 @@ a {
 }
 
 /* tiles are painted with the mask of their layer in them */
-#landmass[data-tiles="masked"],
-#rivers[data-tiles="masked"],
+:is(#landmass, #rivers, #statesBody, #provincesBody, #relig, #cults)[data-tiles="masked"],
 [data-tiles="masked"] {
   mask: none;
 }
@@ -218,10 +217,18 @@ a {
   filter: none;
 }
 
-/* the states shown as tiles keep their shapes, unseen: the halos are clipped by them */
-#statesBody[data-tiles] > path {
+/* areas shown as tiles keep their shapes, unseen: editors read them, and the halos of the states are clipped by them */
+:is(#statesBody, #provincesBody, #cults, #relig, #biomes)[data-tiles] > path {
   fill: none;
+}
+
+/* the outline an editor gives an area shows over the tiles: the one of the group and the gap lines are in them */
+:is(#statesBody, #provincesBody, #cults, #relig, #biomes)[data-tiles] > path:is([fill="none"], :not([stroke])) {
   stroke: none;
+}
+
+:is(#statesBody, #provincesBody, #cults, #relig, #biomes)[data-tiles="masked"] > path[stroke]:not([fill="none"]) {
+  mask: url(#land);
 }
 
 /* the ice shown over its tiles, from the end of an edit until they show it */

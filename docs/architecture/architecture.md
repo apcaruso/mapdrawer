@@ -655,7 +655,8 @@ reflow. **Minimising element count is the single biggest rendering lever.**
 - **Round coordinates** (`rn`) in path data — shorter strings parse and paint faster and
   shrink saved SVG.
 - **Big shapes as tiles.** A layer of large fills, long lines or many icons (sea, land, heights,
-  coastline, borders, relief, rivers, routes, states, lakes, ice) hands them to `Tiles.show`
+  coastline, borders, relief, rivers, routes, states, provinces, cultures, religions, biomes, lakes,
+  ice) hands them to `Tiles.show`
   (`renderers/tiles/`): workers paint them as images, a level per zoom, shown inside the layer's own
   group, so order and opacity stay as they are. A mask or a drop shadow that the group draws on every
   frame is painted into its tiles instead (`masked`, `filtered` with `getShadow`), and CSS takes it
@@ -669,10 +670,15 @@ reflow. **Minimising element count is the single biggest rendering lever.**
   paint, the heightmap editor) and for files. An edit repaints only the tiles the changed outline
   or icons reach. A layer the pointer must find (`hit`) keeps its shapes in the group, unseen,
   under the tiles: remove and add them with `:scope >` selectors so the tiles stay, and list
-  the groups of a layer the same way, as the tiles sit in a `g` of their own. Shapes that
-  something else is clipped by (the state fills, for the halos) stay too, drawn with no fill. A
-  shape that must follow the pointer at once (a river or route being edited) is left out of the
-  tiles and shown over them (`data-shaped`) until the edit ends.
+  the groups of a layer the same way, as the tiles sit in a `g` of their own. The areas of states,
+  provinces, cultures, religions and biomes stay in their group too, drawn with no fill
+  (`drawFillPaths` in `isoline-fills.ts`): editors read their outline, give one a stroke to point at
+  it, which shows over the tiles, and recolour or remove one in place, and the tiles follow. Fills
+  that lie side by side are painted `joined`, half a pixel past their outline: smoothed as they
+  are, the layer under them would show between them otherwise. A shape that must follow the pointer
+  at once (a river or route being edited) is left out of the tiles and shown over them
+  (`data-shaped`) until the edit ends; a preview of an edit stays until the tiles show it
+  (`Tiles.whenSettled`).
 - **A zoom in flight draws nothing** (`components/zoom.ts`, option `performance.zoom`). `#viewbox`
   is a compositor layer, so a pan moves it; a zoom scales the whole `#map` by a CSS transform, as a
   picture of the view it was last drawn for, and the map is drawn once on landing. Whatever would

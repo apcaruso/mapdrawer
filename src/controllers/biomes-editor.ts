@@ -302,8 +302,7 @@ function biomeHighlightOn(event: Event): void {
 function biomeHighlightOff(event: Event): void {
   if (customization === 6) return;
   const biome = +(event.target as HTMLElement).dataset.id!;
-  const color = pack.biomes[biome].color;
-  select(`#biomes > #biome${biome}`).transition().attr("stroke-width", 0.7).attr("stroke", color);
+  select(`#biomes > #biome${biome}`).transition().attr("stroke-width", null).attr("stroke", null);
 }
 
 function biomeChangeColor(fillBox: FillBoxElement): void {
