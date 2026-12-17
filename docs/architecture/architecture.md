@@ -657,7 +657,10 @@ reflow. **Minimising element count is the single biggest rendering lever.**
 - **Big shapes as tiles.** A layer of large fills, long lines or many icons (sea, land, heights,
   coastline, borders, relief, rivers, routes) hands them to `Tiles.show` (`renderers/tiles/`): workers paint them
   as images, a level per zoom, shown inside the layer's own group, so order, opacity and filters
-  stay as they are. The renderer still owns the shapes — it describes them as outlines with fills
+  stay as they are. Neighbouring groups of a layer with nothing drawn between them and no effect
+  of their own share one set of tiles (`share`): it lies in the least faint of them, with the
+  others painted fainter by as much, so the `.tiles` of a group may show its neighbours too, or
+  lie in one of them. The renderer still owns the shapes — it describes them as outlines with fills
   or lines, or as a list of icons with the drawings of their symbols (`readSymbol`), and draws
   them as SVG itself whenever `show` returns false (tiles off, a style or a symbol tiles cannot
   paint, the heightmap editor) and for files. An edit repaints only the tiles the changed outline

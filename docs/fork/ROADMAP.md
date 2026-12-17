@@ -1210,7 +1210,7 @@ tra il codice di prima e questo):
 **Limiti noti.**
 - **Il limite di 256 resta, per fotogramma.** I gruppi a tasselli sono 10 sulla politica: una riga e una colonna
   nuove nello stesso fotogramma arrivano a circa 200 cambi. Un tassello solo per confini, strade e costa (7
-  gruppi in 1) allontana il limite, ed è il passo successivo.
+  gruppi in 1) allontana il limite. *Fatto in parte nella sezione seguente: da 10 a 6.*
 - **I worker che dipingono rallentano il browser che disegna**, dove i processori sono pochi: un atterraggio
   che capita mentre arrivano tasselli dura fino al doppio. Succede alla fine di ogni zoom, e in volo quando la
   rotella fa una pausa oltre gli 80 ms. Il rimedio è avere meno da dipingere: un tassello solo per i layer vicini.
@@ -1218,6 +1218,78 @@ tra il codice di prima e questo):
   riscritti tutti ogni volta.
 - **Il livello di etichette e segnalini** cambia riquadro a ogni aggiornamento ed è ridisegnato intero. Costa
   poco (piastrelle da 0,2 ms).
+- **Nessuna misura con una GPU.**
+
+### Cosa fa lo Step 10, Fase 2: un tassello per i gruppi vicini
+
+**Il problema.** Sulla mappa politica i gruppi mostrati a tasselli erano 10, sette dei quali di sole linee:
+confini di stato e di provincia, strade, sentieri, rotte, costa del mare e dei laghi. Ognuno aveva i suoi
+tasselli: per ogni cella della vista sette immagini quasi vuote da dipingere, caricare e disegnare. Prova fatta
+prima di cominciare, con sei dei sette gruppi non mostrati: a un atterraggio di zoom indietro una piastrella del
+browser costa 4,6–6,2 ms invece di 10–12.
+
+**Rimedio** (`tiles.ts`, `tile-sharing.ts`). I gruppi vicini dello stesso layer, senza nulla disegnato in mezzo,
+condividono i tasselli: uno per i due confini, uno per strade, sentieri e rotte, uno per le due coste. Sulla
+politica le immagini per cella scendono da 10 a 6.
+- **Dove stanno i tasselli** (`compose`). Nel gruppo meno trasparente. L'opacità di un gruppo attenua tutto ciò
+  che contiene, quindi gli altri gruppi sono dipinti più tenui di quanto manca: opacità propria divisa per quella
+  del gruppo che ospita (`getFade`).
+- **Chi resta da solo** (`canShare`). Un gruppo con filtro, maschera, ritaglio, trasformazione o fusione, uno a
+  icone e uno dipinto sotto una maschera: il loro aspetto non si ottiene dentro un altro gruppo. Con lo stile
+  *night* i confini di stato hanno un filtro e le strade una maschera: i tasselli sono 6 invece di 8.
+- **I gruppi cambiano compagnia senza svuotare la vista** (`share`). A ogni disegno e a ogni cambio di stile i
+  gruppi sotto lo stesso genitore sono divisi di nuovo in file di vicini. Una fila tiene i tasselli di uno dei
+  suoi gruppi, che restano in vista finché non sono ridipinti.
+- **Fra layer diversi no.** Un tassello solo per tutti e sette toglierebbe altre 2 immagini per cella, ma
+  spegnere un layer lascerebbe le sue linee in vista per 0,3–0,5 s, il tempo di ridipingere i tasselli comuni.
+
+**Come cambia l'aspetto.** Dove le linee di due gruppi si incrociano, quella sopra copre quella sotto: prima,
+con le opacità sotto 1, quella sotto traspariva. Tasselli separati contro condivisi, stessa vista a scala 1, 3,
+4 e 12: nessun pixel oltre 24 livelli su 255, e 1, 10, 1 e 9 pixel oltre 8.
+
+**Misure** (stessi gesti di prima, politica, zoom fluido; 3 prove per lo zoom e 2 per lo spostamento, alternate
+tra il codice di prima e questo):
+
+| | Prima | Dopo |
+|---|---|---|
+| Zoom avanti da scala 1 a 10: tasselli dipinti | 320 | 192 |
+| Zoom avanti: rasterizzazione | 1,8–2,6 s | 1,1–1,6 s |
+| Zoom avanti: attesa al primo atterraggio | 177–190 ms | 153–171 ms |
+| Zoom avanti: attesa all'ultimo atterraggio | 289–334 ms | 261–340 ms |
+| Zoom avanti: livello finale completo dopo il gesto | 750 ms | 600 ms |
+| Zoom indietro: rasterizzazione | 3,8–5,4 s | 3,3–4,4 s |
+| Zoom indietro: pausa più lunga fra due immagini nuove | 294–440 ms | 252–315 ms |
+| Zoom indietro: lavoro del thread principale | 1,7–2,4 s | 1,3–1,9 s |
+| Spostamento: rasterizzazione | 260–333 ms | 209–226 ms |
+| Spostamento: lavoro del thread principale per i fotogrammi | 677–736 ms | 582–644 ms |
+
+- **Al primo atterraggio dello zoom avanti** il livello della mappa ridisegna le stesse 36 piastrelle in
+  226–259 ms invece di 280–290.
+- **Lo spostamento mostra gli stessi fotogrammi** (62–64): era già al tetto della prova. Scende il lavoro per
+  mostrarli, di cui il ricalcolo dei livelli del browser da 182–212 a 128–149 ms.
+- **Il tempo di arrivo del livello finale** è letto ogni 150 ms, in una prova per parte.
+
+**Verifiche** (50k celle, tasselli accesi).
+- Tasselli contro forme con gli stili *default*, *night*, *darkSeas*, *clean*, *ancient* e *watercolor*: gli
+  stessi pixel diversi dei tasselli separati (per *default* 1.692 contro 1.688 oltre 64 livelli).
+- Opacità di un gruppo alzata sopra quella del vicino: i tasselli passano nel gruppo. Abbassata: tornano. Un
+  filtro sui sentieri: tornano forme, e strade e rotte, non più vicine, hanno un tassello a testa. Tolto il
+  filtro: di nuovo uno per tutti e tre. Ogni volta tasselli e forme coincidono come prima.
+- Confini e costa spenti e riaccesi, editor dell'altimetria, tasselli spenti e riaccesi, mappa nuova,
+  salvataggio e caricamento, editor di fiumi e strade, esportazione: nessun errore. Salvataggio `.map` e copia per
+  l'esportazione senza tasselli.
+- Zoom con i worker rallentati: nelle immagini prese mentre i livelli si scambiano, il riquadro peggiore di
+  12.000 pixel differisce da quello finale in 516, come prima. Nessuna area vuota o doppia.
+- Test nuovi in `tile-sharing.test.ts`.
+
+**Limiti noti.**
+- **Cambiare l'opacità di un gruppo che condivide ridipinge i tasselli** (0,3–0,5 s). Da solo, il gruppo cambia
+  all'istante.
+- **Un gruppo che lascia la fila** (prende un filtro, è tolto) resta nei tasselli finché non sono ridipinti.
+- **La strada in modifica**, mostrata come forma, può stare sotto le linee di un altro gruppo quando i tasselli
+  sono in un gruppo che viene dopo il suo.
+- **La pausa dello zoom indietro dipende ancora dal caso**: è lunga quando un atterraggio capita mentre i worker
+  dipingono. Ora dipingono il 40% in meno.
 - **Nessuna misura con una GPU.**
 
 ### Misure dopo lo Step 1

@@ -24,6 +24,7 @@ import {
   type Tile
 } from "./tile-grid";
 import { type FillOp, getLineReach, type IconOp, type LineOp, type PaintOp } from "./tile-painter";
+import { canFade, fade, getFade, getRuns } from "./tile-sharing";
 import type { Shape, TileMessage, TileReply } from "./tile-worker";
 
 export interface SurfaceParams {
@@ -59,11 +60,20 @@ interface FlatOp {
   isDashed: boolean; // a change of an outline shows all along it
 }
 
-interface Surface {
+/** A group shown as tiles: its own, or the ones it shares with its neighbours */
+interface Member {
   id: string;
   layer: LayerId;
   describe: Describe;
   params: SurfaceParams;
+  surface: Surface;
+}
+
+interface Surface {
+  id: string;
+  members: Member[]; // the groups its tiles show, in the order they are drawn
+  host: Member; // the one the tiles lie in
+  paint: PaintOp[]; // what the workers paint: the ops of the members, one after the other
   ops: FlatOp[];
   size: string; // of the map the tiles were painted for
   version: number;
@@ -109,6 +119,8 @@ type Change = Box | typeof EVERYWHERE | null;
 const shapes = new Map<string, { d: Shape; bounds?: { box: Box | null | undefined } }>();
 const symbols = new Map<string, Drawing>();
 const surfaces = new Map<string, Surface>();
+const members = new Map<string, Member>();
+let made = 0; // surfaces so far: each has a name of its own
 const declined = new Map<string, { layer: LayerId; describe: Describe }>(); // drawn as shapes for their style alone
 let pool: PoolWorker[] | null = null;
 let jobs = 0;
@@ -146,11 +158,10 @@ function show(id: string, layer: LayerId, describe: Describe): boolean {
   declined.delete(id);
   Styles.onWrite(restyle); // the colours of a layer are painted into its tiles
 
-  let surface = surfaces.get(id);
-  if (surface && (surface.params.group !== params.group || !surface.container.isConnected)) {
-    hide(id); // the layer was emptied or rebuilt from outside: nothing of it is kept
-    surface = undefined;
-  }
+  const known = members.get(id);
+  // the layer was emptied or rebuilt from outside, or the group taken from its neighbours: nothing of it is kept
+  const isMoved = known?.surface.host.params.group.parentElement !== params.group.parentElement;
+  if (known && (known.params.group !== params.group || !known.surface.container.isConnected || isMoved)) hide(id);
 
   const drawn: [string, Drawing][] = [];
   let isRedrawn = false; // a symbol the tiles show has another drawing
@@ -169,19 +180,13 @@ function show(id: string, layer: LayerId, describe: Describe): boolean {
     setShapeData(key, d);
   }
 
-  const ops = flatten(params.ops);
-  const opsChange = surface && !isRedrawn ? getOpsChange(surface.ops, ops) : EVERYWHERE;
-  if (surface) {
-    invalidate(surface, opsChange);
-    Object.assign(surface, { layer, describe, params, ops });
-  } else {
-    surface = createSurface(id, layer, describe, params, ops);
-    surfaces.set(id, surface);
-  }
+  const member = members.get(id) ?? ({ id } as Member);
+  Object.assign(member, { layer, describe, params });
+  members.set(id, member);
+  share(params.group.parentElement, isRedrawn ? member : null);
 
   sent.push(...dropUnusedShapes());
   if (sent.length) broadcast({ type: "shapes", shapes: sent });
-  if (opsChange) broadcast({ type: "surface", id, ops: params.ops });
   params.group.setAttribute("data-tiles", params.masked ? "masked" : "shown");
   if (params.hit) params.group.setAttribute("data-tiles-hit", params.hit);
   else params.group.removeAttribute("data-tiles-hit");
@@ -192,15 +197,88 @@ function show(id: string, layer: LayerId, describe: Describe): boolean {
 /** Stop showing a layer as tiles */
 function hide(id: string): void {
   declined.delete(id);
-  const surface = surfaces.get(id);
-  if (!surface) return;
-  for (const tile of [...surface.tiles.values()]) discard(surface, tile);
-  surface.container.remove();
-  for (const name of TILE_MARKS) surface.params.group.removeAttribute(name);
-  surfaces.delete(id);
-  broadcast({ type: "surface", id, ops: null });
+  const member = members.get(id);
+  if (!member) return;
+  const { surface } = member;
+  // tiles taken off the page were emptied from outside with their layer: the groups that shared them go too, and
+  // show their shapes until they are drawn again
+  const gone = surface.container.isConnected ? [member] : surface.members;
+  for (const { id, params } of gone) {
+    members.delete(id);
+    for (const name of TILE_MARKS) params.group.removeAttribute(name);
+  }
+  surface.members = surface.members.filter(other => !gone.includes(other));
+  if (surface.members.length) share(surface.host.params.group.parentElement);
+  else retire(surface);
   const dropped = dropUnusedShapes();
   if (dropped.length) broadcast({ type: "shapes", shapes: dropped });
+}
+
+function retire(surface: Surface): void {
+  for (const tile of [...surface.tiles.values()]) discard(surface, tile);
+  surface.container.remove();
+  surfaces.delete(surface.id);
+  broadcast({ type: "surface", id: surface.id, ops: null });
+}
+
+/** whether the tiles of a group can lie in another one: nothing but its opacity then changes what they look like */
+function canShare({ params: { group, ops, masked } }: Member): boolean {
+  if (masked || !canFade(ops)) return false;
+  const style = getComputedStyle(group);
+  const isNone = (value: string | null | undefined, none = "none") => !value || value === none;
+  const isPlain = [style.filter, style.maskImage, style.clipPath, style.transform, group.getAttribute("mask")].every(
+    value => isNone(value)
+  );
+  return isPlain && isNone(style.mixBlendMode, "normal") && style.display !== "none" && Number(style.opacity) > 0;
+}
+
+/**
+ * Give the groups shown as tiles under one parent the surfaces that paint them. Neighbours with nothing drawn in
+ * between share one: an image where there were several, to paint, to load and to draw. Its tiles lie in the group
+ * that is least faint, and the other groups are painted fainter by as much: the opacity of a group fades all that
+ * lies in it. A surface stays with the first group that had it, so that what it shows is kept while it is repainted
+ */
+function share(parent: Element | null, redrawn: Member | null = null): void {
+  const siblings = new Map<Element, Member>();
+  for (const member of members.values()) {
+    if (member.params.group.parentElement === parent) siblings.set(member.params.group, member);
+  }
+  const slots = parent ? Array.from(parent.children, child => siblings.get(child) ?? null) : [];
+  const runs = parent ? getRuns(slots, canShare) : Array.from(siblings.values(), member => [member]);
+
+  // a group new to the tiles has no surface yet, and one whose tiles were emptied has one that is gone
+  const exists = (surface: Surface | undefined): surface is Surface =>
+    surface !== undefined && surfaces.get(surface.id) === surface;
+  const left = new Set(Array.from(siblings.values(), member => member.surface).filter(exists));
+  const taken = new Set<Surface>();
+  for (const run of runs) {
+    const kept = run.map(member => member.surface).find(surface => exists(surface) && !taken.has(surface));
+    const surface = kept ?? createSurface(run[0]);
+    taken.add(surface);
+    left.delete(surface);
+    compose(surface, run, !kept || (redrawn !== null && run.includes(redrawn)));
+  }
+  for (const surface of left) retire(surface);
+}
+
+/** what a surface paints for its groups, and where its tiles lie */
+function compose(surface: Surface, run: Member[], isNew: boolean): void {
+  const opacities = run.map(({ params }) => (run.length > 1 ? Number(getComputedStyle(params.group).opacity) : 1));
+  const most = Math.max(...opacities);
+  const host = run[opacities.indexOf(most)];
+  const paint = run.flatMap(({ params }, index) => fade(params.ops, getFade(opacities[index], most)));
+  const ops = flatten(paint);
+  const change = isNew ? EVERYWHERE : getOpsChange(surface.ops, ops);
+  invalidate(surface, change);
+  Object.assign(surface, { members: run, host, paint, ops });
+  for (const member of run) member.surface = surface;
+  const { container } = surface;
+  const { group } = host.params;
+  // in another group the tiles lie as in the one before: under its shapes, or over them
+  if (container.parentElement && container.parentElement !== group && !container.previousElementSibling) {
+    group.prepend(container);
+  } else if (container.parentElement !== group) group.append(container);
+  if (change) broadcast({ type: "surface", id: surface.id, ops: paint });
 }
 
 /** A shape changed on its own: the tiles of every layer that fills it follow */
@@ -242,8 +320,8 @@ const getPainted = ({ dx, dy, reach }: FlatOp, box: Box): Box => pad(shift(box, 
 
 /** The style of the layers changed: a layer that paints its colours into the tiles repaints, or goes back to shapes */
 function restyle(): void {
-  for (const { id, layer, describe } of [...surfaces.values()]) {
-    if (surfaces.get(id)?.describe !== describe) continue; // drawn again meanwhile
+  for (const { id, layer, describe } of [...members.values()]) {
+    if (members.get(id)?.describe !== describe) continue; // drawn again meanwhile
     if (!show(id, layer, describe)) Layers.draw(layer);
   }
   for (const [id, { layer, describe }] of [...declined]) {
@@ -263,7 +341,7 @@ function strip(root: ParentNode): void {
 /** In a copy of the map, draw as shapes what the map shows as tiles */
 function drawShapesIn(root: ParentNode): void {
   strip(root);
-  for (const { params } of surfaces.values()) {
+  for (const { params } of members.values()) {
     const group = root.querySelector(`#${CSS.escape(params.group.id)}`);
     if (group) params.drawShapes?.(group);
   }
@@ -347,19 +425,19 @@ function createSvg<T extends SVGElement>(tag: string, attrs: Record<string, stri
   return element;
 }
 
-function createSurface(id: string, layer: LayerId, describe: Describe, params: SurfaceParams, ops: FlatOp[]): Surface {
+/** a surface with nothing to paint yet, for the group it is named after and the ones that join it: see compose */
+function createSurface(host: Member): Surface {
   // the images take no clicks: what is under the pointer is found the way it was, by the map and its tools
   const container = createSvg<SVGGElement>("g", { class: "tiles", "pointer-events": "none" });
   const anchors = [0, 1].map(() => createSvg<SVGRectElement>("rect", { fill: "none" }));
   container.append(...anchors);
-  params.group.append(container);
   const [tiles, patches] = [new Map<string, TileState>(), new Map<string, SVGSVGElement>()];
-  return {
-    id,
-    layer,
-    describe,
-    params,
-    ops,
+  const surface: Surface = {
+    id: `${host.id}#${++made}`,
+    members: [],
+    host,
+    paint: [],
+    ops: [],
     size: "",
     version: 0,
     level: BASE_LEVEL,
@@ -368,6 +446,8 @@ function createSurface(id: string, layer: LayerId, describe: Describe, params: S
     anchors,
     patches
   };
+  surfaces.set(surface.id, surface);
+  return surface;
 }
 
 function discard(surface: Surface, tile: TileState): void {
@@ -409,10 +489,9 @@ function update(): void {
   if (isFollowing) [followedAt, followedLevel] = [performance.now(), viewLevel];
 
   for (const surface of [...surfaces.values()]) {
-    if (!surface.container.isConnected) {
-      hide(surface.id); // the layer was emptied from outside
-      continue;
-    }
+    if (!surface.container.isConnected) hide(surface.host.id); // the layer was emptied from outside
+  }
+  for (const surface of [...surfaces.values()]) {
     const size = `${map.width}x${map.height}`;
     if (surface.size !== size) for (const tile of [...surface.tiles.values()]) discard(surface, tile);
     const level = isFollowing ? viewLevel : surface.level;
@@ -589,7 +668,7 @@ function getPool(): PoolWorker[] {
   // born after the layers were described: they are told everything so far
   broadcast({ type: "symbols", symbols: [...symbols] });
   broadcast({ type: "shapes", shapes: Array.from(shapes, ([key, { d }]) => [key, d]) });
-  for (const { id, params } of surfaces.values()) broadcast({ type: "surface", id, ops: params.ops });
+  for (const { id, paint } of surfaces.values()) broadcast({ type: "surface", id, ops: paint });
   return pool;
 }
 
@@ -599,7 +678,7 @@ function fail(event: ErrorEvent): void {
   broken = true;
   ERROR && console.error("Map tiles are off: the tile worker failed", event.message);
   for (const { worker } of pool ?? []) worker.terminate();
-  Layers.draw(...new Set(Array.from(surfaces.values(), surface => surface.layer)));
+  Layers.draw(...new Set(Array.from(members.values(), member => member.layer)));
 }
 
 function receive(entry: PoolWorker, { job, url, error }: TileReply): void {
