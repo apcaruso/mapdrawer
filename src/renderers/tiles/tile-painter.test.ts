@@ -172,6 +172,26 @@ describe("paintTile", () => {
     ]);
   });
 
+  it("cuts a line out of what is painted so far", () => {
+    const { painter, log } = createPainter({ sea: { near }, coast: { near } });
+    const ops: PaintOp[] = [
+      { shape: "sea", fill: "#168" },
+      { shape: "coast", stroke: "#f00", width: 6, join: "round", cut: true }
+    ];
+    expect(paintTile(ops, tile, map, painter)).not.toBeNull();
+    expect(log.at(-1)).toBe("1: line near #000 6 butt round 4 1 destination-out");
+  });
+
+  it("leaves the tile empty when all that reaches it is a cut", () => {
+    const { painter } = createPainter({ waves: { far }, land: { near } });
+    const ops: PaintOp[] = [
+      { shape: "waves", stroke: "#333", width: 1 },
+      { shape: "land", fill: "#000", cut: true },
+      { shape: "land", stroke: "#000", width: 4, cut: true }
+    ];
+    expect(paintTile(ops, tile, map, painter)).toBeNull();
+  });
+
   it("paints nothing when no line reaches the tile", () => {
     const { painter } = createPainter({ coast: { far } });
     expect(paintTile([{ shape: "coast", stroke: "#123", width: 2 }], tile, map, painter)).toBeNull();

@@ -353,7 +353,8 @@ function strip(root: ParentNode): void {
 function drawShapesIn(root: ParentNode): void {
   strip(root);
   for (const { params } of members.values()) {
-    const group = root.querySelector(`#${CSS.escape(params.group.id)}`);
+    const { id } = params.group; // a group with no name keeps its shapes under its tiles
+    const group = params.drawShapes && id ? root.querySelector(`#${CSS.escape(id)}`) : null;
     if (group) params.drawShapes?.(group);
   }
 }

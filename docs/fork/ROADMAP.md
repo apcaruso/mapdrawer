@@ -1520,7 +1520,112 @@ piena). Sulla politica, contro il commit precedente: differenze entro 41 livelli
 - **Stile *cinderwood*, già presente.** Le decorazioni dell'oceano (bande costiere e onde, forme con maschere
   annidate) costano 1,5–3,7 s a ogni ridisegno intero in questo ambiente, con o senza tasselli. Con i tasselli
   spenti, nella vista biomi, la pagina smette di rispondere per minuti: riprodotto uguale sul commit precedente.
-  Sono il prossimo candidato per i tasselli.
+  *Con i tasselli accesi è fatto nella sezione seguente.*
+- **Provato su Chromium, nessuna misura con una GPU.**
+
+### Cosa fa lo Step 10, Fase 2: onde e bande costiere a tasselli
+
+**Il problema.** Negli stili *cinderwood* e *ink* l'oceano ha le onde e le bande costiere. Le onde sono un
+tracciato di migliaia di trattini mostrato attraverso una maschera; le bande due rettangoli grandi quanto la
+mappa mostrati attraverso tre maschere, fatte di tutte le coste tracciate più volte a larghezze diverse. Il
+browser le rifà da capo ogni volta che la vista cambia: in *cinderwood* il primo ridisegno intero dopo un cambio
+di vista o di scala costava 1,9–4,1 s in ogni vista, anche con i tasselli accesi, e durante un gesto ogni
+fotogramma è un cambio.
+
+**Rimedio.** Onde e bande sono dipinte dai worker.
+- **Onde** (`draw-ocean.ts`). Il tracciato con il suo stile, poi tagliate via la terra e una riga lungo la costa
+  larga quanto l'alone della maschera.
+- **Righe delle bande** (`draw-coastal-bands.ts`). Ogni banda tracciata larga lungo tutte le coste e svuotata
+  all'interno, dalla più larga in giù: le righe di due coste si fondono negli stretti come nella maschera.
+- **Ombreggiatura delle bande.** Un gruppo per banda (`data-shade`), dipinto pieno nei tasselli e trasparente
+  quanto la banda con l'opacità del gruppo. Dipinta trasparente in un solo insieme di tasselli lasciava una riga
+  più chiara fra un tassello e l'altro: i tasselli vicini si sovrappongono di un pixel per non lasciare
+  fessure, e dove sono semitrasparenti la sovrapposizione si vede.
+- **Motore.** Il lettore dei tracciati (`walk` in `path-geometry.ts`) segue anche i comandi relativi e le curve
+  `T`, con cui sono scritti i trattini: ogni trattino ha il suo riquadro e un tassello dipinge solo quelli che lo
+  toccano. Una riga può tagliare ciò che è dipinto (`LineOp.cut`). Un tassello dove arrivano solo tagli resta
+  vuoto. Un gruppo che taglia non condivide i tasselli con i vicini.
+- **Le forme restano nella pagina**, non viste: salvataggio ed esportazione le scrivono come prima. I gruppi
+  dell'ombreggiatura restano nel file, vuoti.
+
+**Come cambia l'aspetto.** I bordi sono sfumati, come negli altri tasselli. *cinderwood*, tasselli contro forme
+su una costa: nessun pixel oltre 64 livelli su 255 a scala 1, 3 e 8, 5 pixel a scala 20. *ink*, contro le
+forme sfumate: nessuno a scala 1 e 4, 25 a scala 10 (trattini neri sottili su fondo chiaro).
+
+**Misure** (50k celle, tasselli accesi, prove alternate tra il commit precedente e questo codice; vista
+politica dove non è detto).
+
+| | Prima | Dopo |
+| --- | --- | --- |
+| *cinderwood*, primo ridisegno intero dopo un cambio di vista, a mappa intera: politica / province / culture / religioni / biomi / fisica | 3,9 / 4,1 / 4,1 / 3,9 / 1,9 / 2,7 s | 133 / 137 / 140 / 136 / 255 / 159 ms |
+| Lo stesso a scala 4 | 3,1 / 3,5 / 2,7 / 2,6 / 3,0 / 3,3 s | 232 / 162 / 236 / 152 / 211 / 216 ms |
+| *ink*, lo stesso, politica / fisica: a mappa intera, poi a scala 4 | 688 / 851 ms, 1,4 / 1,2 s | 231 / 248 ms, 301 / 410 ms |
+| *cinderwood*, zoom avanti da scala 1 a 10: rasterizzazione | 7,8–16,5 s | 2,2–2,7 s |
+| Zoom avanti: fotogrammi mostrati | 31–40 | 73–75 |
+| Zoom avanti: pausa più lunga tra due fotogrammi | 2,4–3,7 s | 277–289 ms |
+| Zoom avanti: lavoro del thread principale per i fotogrammi | 2,8–6,7 s | 691–749 ms |
+| Zoom indietro: rasterizzazione | 37,7–50 s, gesto non finito | 4,8–5,0 s |
+| Zoom indietro: fotogrammi mostrati | 30–36 | 68–69 |
+| Zoom indietro: pausa più lunga | 3,9–4,4 s | 317–324 ms |
+| Zoom indietro: lavoro del thread principale | 14,7–16,5 s | 1,8–2,1 s |
+| Spostamento: rasterizzazione | 6,6–10,5 s | 512–568 ms |
+| Spostamento: fotogrammi mostrati | 18–24 | 61 |
+| Spostamento: pausa più lunga | 1,1–3,4 s | 151–159 ms |
+| Spostamento: lavoro del thread principale | 0,7–3,8 s | 550–556 ms |
+| *ink*, zoom avanti: rasterizzazione | 6,3–7,2 s | 1,2–1,3 s |
+| *ink*, zoom avanti: fotogrammi mostrati | 22–28 | 34–39 |
+| *ink*, zoom avanti: pausa più lunga | 0,8–1,3 s | 247–250 ms |
+| *ink*, zoom indietro: rasterizzazione | 17,3–19,4 s, gesto non finito | 2,7–3,2 s |
+| *ink*, zoom indietro: fotogrammi mostrati | 23–27 | 36–38 |
+| *ink*, spostamento: rasterizzazione | 3,2–3,3 s | 227–265 ms |
+| *ink*, spostamento: fotogrammi mostrati | 22–28 | 28–30 |
+| *ink*, spostamento: lavoro del thread principale | 756–964 ms | 223–274 ms |
+| *default* (né onde né bande), zoom avanti: rasterizzazione / fotogrammi | 1,5 s / 79 | 1,3 s / 80 |
+| *default*, zoom indietro: rasterizzazione / fotogrammi | 2,2 s / 88 | 2,2 s / 80 |
+| *default*, spostamento: fotogrammi / thread principale | 63 / 499 ms | 64 / 462 ms |
+| *cinderwood*, pennellata di terra: ridisegno dei layer, somma di cinque | 328 ms | 327 ms |
+| *cinderwood*, pennellata: fino al disegno a schermo | 456–664 ms | 391–657 ms |
+| *cinderwood*, ridisegno dell'oceano senza cambiamenti | 56 ms | 42 ms |
+
+- **In *cinderwood* zoom e spostamento tornano vicini agli altri stili**: 73–75 fotogrammi nello zoom avanti
+  contro 79–80 del *default*. Prima il gesto di zoom indietro non arrivava in fondo nel tempo della prova.
+- **In *ink* i fotogrammi restano circa la metà** degli altri stili (34–39 nello zoom avanti), pur con la
+  rasterizzazione scesa a un quinto. La causa non è trovata.
+- **Una pennellata costa come prima**: i tasselli di onde e bande seguono nei worker.
+- Zoom e spostamento in *cinderwood* e *ink*: due prove per parte, gli intervalli sono i due valori. Ridisegni
+  interi: una prova per parte; uno uguale subito dopo costa 0,1–0,25 s prima e dopo. *default*: una prova per parte,
+  solo come controllo; i fotogrammi dello zoom indietro variano di una decina anche tra due prove uguali
+  (sezione precedente).
+
+**Verifiche** (50k celle, tasselli accesi, ogni stato confrontato con lo stesso disegnato a forme).
+- **Stile modificato dall'editor.** Numero di bande, ombreggiatura a zero e di nuovo accesa, colore, spaziatura,
+  larghezza e opacità delle righe, bande spente. Onde spente, a trattini dritti, tratteggiate, di un altro
+  colore e spessore, senza alone e più fitte.
+- **Cambio di stile.** *default* (né onde né bande: nessun tassello, nessun gruppo rimasto), *ink*, *cinderwood*.
+- **Pennellata di terra nel mare**: onde e bande seguono la costa nuova.
+- **File.** Il `.map` salvato ha il tracciato delle onde, i due rettangoli e le quattro maschere, senza
+  tasselli né segni. Nella copia per l'esportazione le forme sono visibili e la maschera è sul gruppo.
+- **Editor dell'altimetria**: forme dentro, tasselli di nuovo all'uscita.
+- **Puntatore.** Su un'onda il puntatore trova il rettangolo dell'oceano invece del tracciato: tutti e due
+  stanno nel gruppo dell'oceano, nessun gestore li distingue.
+- **Il resto.** Le prove di tasselli, linee, fiumi, strade, ghiacci, laghi, stati, biomi ed esportazione, lo
+  zoom con i worker rallentati in *cinderwood* e il confronto con il commit precedente nello stile *default*:
+  nessun errore. In *default* l'immagine è quella del commit precedente: a scala 3 fino a 831 pixel su 1,3
+  milioni diversi di al più 11 livelli su 255, quanti fra due prove dello stesso codice (808). Nello zoom
+  rallentato in *cinderwood* al più 13 pixel oltre 64 livelli in un fotogramma.
+- Test nuovi in `path-geometry.test.ts`, `tile-painter.test.ts`, `tile-sharing.test.ts` e
+  `draw-coastal-bands.test.ts`. Questi ultimi hanno trovato due difetti, corretti: la costa era letta anche con
+  i tasselli spenti, e al secondo disegno i gruppi dell'ombreggiatura cambiavano posto nel gruppo.
+
+**Limiti noti.**
+- **Con i tasselli spenti** resta tutto come prima, compreso il blocco della pagina nella vista biomi in
+  *cinderwood*.
+- ***ink* resta più lento degli altri stili** nei gesti, circa metà dei fotogrammi: causa non trovata.
+- **Le onde hanno la loro trasparenza nei tasselli**: dove un trattino attraversa il bordo di un tassello due
+  pixel sono più carichi. Nelle prove non si vede.
+- **Più immagini nella pagina**: in *cinderwood* sei insiemi di tasselli per le decorazioni.
+- **Il motivo dell'oceano** (l'immagine ripetuta) resta una forma SVG.
+- **Le increspature dei laghi** sono scritte come le onde: ora il motore le saprebbe seguire, ma restano forme.
 - **Provato su Chromium, nessuna misura con una GPU.**
 
 ### Misure dopo lo Step 1

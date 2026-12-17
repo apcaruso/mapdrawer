@@ -39,9 +39,29 @@ describe("getRings", () => {
     expect(getRings("")).toEqual([]);
     expect(getBox("")).toBeNull();
     expect(getRings("M0,0A5,5,0,0,1,10,10")).toBeUndefined();
-    expect(getRings("M0,0l5,5")).toBeUndefined();
+    expect(getRings("M0,0S5,5,9,9")).toBeUndefined();
     expect(getRings("m0,0L5,5")).toBeUndefined();
     expect(getRings("L5,5")).toBeUndefined();
+  });
+
+  it("follows commands that count from the pen", () => {
+    expect(getBox("M10,10l5,5h-20v3")).toEqual({ x0: -5, y0: 10, x1: 15, y1: 18 });
+    expect(getBox("M10,10c1,2,3,4,5,0 1,-3,2,-3,3,0")).toEqual({ x0: 10, y0: 7, x1: 18, y1: 14 });
+    expect(getBox("M10,10l5,5z l-2,0")).toEqual({ x0: 8, y0: 10, x1: 15, y1: 15 });
+  });
+
+  it("mirrors the control point of the curve before a smooth one", () => {
+    expect(getBox("M0,10q1,2 2,0t2,0t2,0")).toEqual({ x0: 0, y0: 8, x1: 6, y1: 12 }); // a wavy dash
+    expect(getBox("M0,10Q1,12,2,10T4,10")).toEqual({ x0: 0, y0: 8, x1: 4, y1: 12 });
+    expect(getBox("M0,10L2,10T4,10")).toEqual({ x0: 0, y0: 10, x1: 4, y1: 10 }); // nothing to mirror: a line
+  });
+
+  it("boxes each dash of a path of many", () => {
+    const rings = getRings("M0,0h3M10,5q1,2 2,0t2,0")!;
+    expect(rings.map(ring => ring.box)).toEqual([
+      { x0: 0, y0: 0, x1: 3, y1: 0 },
+      { x0: 10, y0: 3, x1: 14, y1: 7 }
+    ]);
   });
 });
 
@@ -100,6 +120,8 @@ describe("getLineIn", () => {
   it("leaves whole an outline it cannot cut", () => {
     const odd = `${circle}L5,5`; // goes on after it closes
     expect(getLineIn(ring(odd), around(500, 900, 20))).toBe(odd);
+    const loose = `M0,0${"l10,0".repeat(100)}`; // counted from the pen: a stretch of it cannot stand alone
+    expect(getLineIn(ring(loose), around(500, 0, 20))).toBe(loose);
   });
 });
 
@@ -202,5 +224,6 @@ describe("getChangedBox", () => {
   it("gives up on a path it does not follow", () => {
     expect(getChangedBox(square(0, 0, 10), "M0,0a5,5,0,0,1,10,10")).toBeUndefined();
     expect(getChangedBox(square(0, 0, 10), `${square(0, 0, 12)}m5,5L9,9`)).toBeUndefined();
+    expect(getChangedBox("M0,0l5,5", "M0,0l5,6")).toBeUndefined();
   });
 });

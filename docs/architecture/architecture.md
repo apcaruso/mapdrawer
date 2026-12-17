@@ -678,7 +678,10 @@ reflow. **Minimising element count is the single biggest rendering lever.**
   are, the layer under them would show between them otherwise. A shape that must follow the pointer
   at once (a river or route being edited) is left out of the tiles and shown over them
   (`data-shaped`) until the edit ends; a preview of an edit stays until the tiles show it
-  (`Tiles.whenSettled`).
+  (`Tiles.whenSettled`). Neighbouring tiles overlap by a pixel, so what a tile paints must be
+  solid: paint a see-through area at full strength in a group of its own and give the group the
+  opacity, as the shade of the coastal bands does (`tileBands` in `draw-coastal-bands.ts`). A mask
+  drawn with strokes becomes fills and lines that cut (`cut`), as for the waves and the bands.
 - **A zoom in flight draws nothing** (`components/zoom.ts`, option `performance.zoom`). `#viewbox`
   is a compositor layer, so a pan moves it; a zoom scales the whole `#map` by a CSS transform, as a
   picture of the view it was last drawn for, and the map is drawn once on landing. Whatever would

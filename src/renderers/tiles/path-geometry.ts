@@ -45,8 +45,12 @@ export function union(a: Box | null, b: Box | null): Box | null {
   return { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) };
 }
 
-const [M, L, H, V, C, Q, Z] = [77, 76, 72, 86, 67, 81, 90];
-const ARITY: Record<number, number> = { [M]: 2, [L]: 2, [H]: 1, [V]: 1, [C]: 6, [Q]: 4, [Z]: 0 };
+const [M, L, H, V, C, Q, T, Z] = [77, 76, 72, 86, 67, 81, 84, 90];
+const ARITY: Record<number, number> = { [M]: 2, [L]: 2, [H]: 1, [V]: 1, [C]: 6, [Q]: 4, [T]: 2, [Z]: 0 };
+const SMALL = 32; // from a capital letter to its small one, which counts from the pen
+
+/** written with commands that count from the pen or mirror the curve before: followed, but not cut or compared */
+const isLoose = (d: string): boolean => /[a-df-y]|T/.test(d);
 
 // a letter other than the e of an exponent: where a command starts
 const isCommand = (code: number): boolean =>
@@ -115,35 +119,55 @@ type Visit = (command: number, from: number, to: number, pen: Readonly<Pen>) => 
 
 /**
  * Follow d[from, to) piece by piece, moving the pen along. A visit gets the command, where its numbers are and the pen
- * before the piece; `segment` holds the box. False on a command it cannot follow: relative ones, arcs, smooth curves
+ * before the piece; `segment` holds the box. False on a command it cannot follow: arcs, smooth cubic curves and moves
+ * that count from the pen
  */
 function walk(d: string, from: number, to: number, pen: Pen, visit?: Visit): boolean {
   let i = skip(d, from, to);
+  let bendX = Number.NaN; // the control point of the Q or T before: a T mirrors it
+  let bendY = Number.NaN;
   while (i < to) {
-    let command = d.charCodeAt(i) === 122 ? Z : d.charCodeAt(i);
+    const letter = d.charCodeAt(i);
+    const isRelative = letter >= 97 && letter !== 122;
+    let command = letter === 122 ? Z : isRelative ? letter - SMALL : letter;
     const arity = ARITY[command];
-    if (arity === undefined) return false;
+    if (arity === undefined || (isRelative && command === M)) return false;
     i++;
 
     do {
       const numbers = i;
       let { x, y } = pen;
+      const fromX = isRelative ? x : 0;
+      const fromY = isRelative ? y : 0;
       segment.x0 = segment.x1 = x;
       segment.y0 = segment.y1 = y;
+      let nextX = Number.NaN;
+      let nextY = Number.NaN;
 
       if (command === Z) [x, y] = [pen.startX, pen.startY];
-      else if (command === H) x = readNumber(d, i, to);
-      else if (command === V) y = readNumber(d, i, to);
+      else if (command === H) x = fromX + readNumber(d, i, to);
+      else if (command === V) y = fromY + readNumber(d, i, to);
       else {
+        if (command === T) {
+          nextX = Number.isNaN(bendX) ? x : 2 * x - bendX;
+          nextY = Number.isNaN(bendX) ? y : 2 * y - bendY;
+          reach(nextX, nextY);
+        }
         for (let n = 0; n < arity; n += 2) {
-          x = readNumber(d, n ? cursor : i, to);
-          y = readNumber(d, cursor, to);
+          x = fromX + readNumber(d, n ? cursor : i, to);
+          y = fromY + readNumber(d, cursor, to);
           reach(x, y);
+          if (command === Q && n === 0) {
+            nextX = x;
+            nextY = y;
+          }
         }
       }
       if (Number.isNaN(x) || Number.isNaN(y)) return false;
       if (arity) i = cursor;
       reach(x, y);
+      bendX = nextX;
+      bendY = nextY;
 
       if (command === M) [pen.startX, pen.startY] = [x, y];
       else if (command !== Z || x !== pen.x || y !== pen.y) visit?.(command, numbers, i, pen); // not a close in place
@@ -221,7 +245,7 @@ function getRuns(d: string): Runs | null {
   };
   const close = d.search(/z/i);
   const isClosed = close !== -1;
-  if (isClosed && d.slice(close + 1).trim()) return null; // goes on after it closes: left whole
+  if (isLoose(d) || (isClosed && d.slice(close + 1).trim())) return null; // or goes on after it closes: left whole
   if (!walk(d, 0, d.length, newPen(), add) || pieces < 2 * RUN_PIECES) return null;
   return { list, isClosed };
 }
@@ -322,7 +346,7 @@ function getChangedSpans(before: string, after: string): { from: number; pen: Pe
  */
 export function getChangedBox(before: string, after: string, isWhole = false): Box | null | undefined {
   if (before === after) return null;
-  if (before.includes("m") || after.includes("m")) return undefined;
+  if (isLoose(before) || isLoose(after)) return undefined;
 
   // the outlines the paths start and end alike with are left aside: a long path edited in one place is read there only
   const start = getCommonStart(before, after);

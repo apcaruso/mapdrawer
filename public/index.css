@@ -212,6 +212,12 @@ a {
   pointer-events: fill;
 }
 
+/* the waves and the coastal bands stay in their group under its tiles, unseen: a file is written from them */
+#oceanWaves[data-tiles] > path,
+#oceanBands[data-tiles] > rect {
+  visibility: hidden;
+}
+
 /* tiles painted with the filter of their layer in them */
 [data-tiles-filter] {
   filter: none;

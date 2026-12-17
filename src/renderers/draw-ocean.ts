@@ -4,7 +4,10 @@ import { rn } from "@/utils";
 import { ensureEl } from "@/utils/nodeUtils";
 import { roundedLine } from "@/utils/pathUtils";
 import { getCoastalDistances, getCoastalWaves } from "./coastal-waves";
-import { drawCoastalBands, getCoastalBandReach, removeCoastalBands } from "./draw-coastal-bands";
+import { drawCoastalBands, getCoastalBandReach, hideBands, removeCoastalBands } from "./draw-coastal-bands";
+import { getFeatureShape } from "./draw-landmass";
+import { getLineStyle } from "./tiles/line-style";
+import type { PaintOp } from "./tiles/tile-painter";
 import { type SurfaceParams, Tiles } from "./tiles/tiles";
 
 /**
@@ -102,21 +105,40 @@ function removeRings(): void {
 /** drop the rings, waves and bands, keeping the two full-graph rects drawOceanBase owns */
 export function removeOcean(): void {
   removeRings();
-  Tiles.hide("oceanLayers");
   removeCoastalWaves();
   removeCoastalBands();
+  for (const id of ["oceanLayers", "oceanWaves"]) Tiles.hide(id);
+  hideBands();
 }
 
+let waveHalo = 0; // how wide a line along the coast the mask of the waves keeps clear, as last drawn
+
+/** the tiles of the group stay: they show the waves until the new ones are painted */
 function removeCoastalWaves(): void {
-  ensureEl("oceanWaves").replaceChildren();
+  for (const path of ensureEl("oceanWaves").querySelectorAll(":scope > path")) path.remove();
   document.getElementById("waves-mask")?.remove();
+}
+
+/** the waves as the path draws them, cut the way its mask cuts: the land, and a line along its coast */
+function describeWaves(group: Element): SurfaceParams | null {
+  const path = group.querySelector(":scope > path");
+  const line = path && getLineStyle(path);
+  if (!path || !line) return null;
+  const alpha = (line.alpha ?? 1) * Number(getComputedStyle(path).opacity);
+  const land = pack.features.filter(feature => feature?.land).map(getFeatureShape);
+  const clear: PaintOp[] = land.flatMap(([shape]) => [
+    { shape, fill: "#000", rule: "nonzero", cut: true },
+    ...(waveHalo > 0 ? [{ shape, stroke: "#000", width: waveHalo, join: "round" as const, cut: true }] : [])
+  ]);
+  const shapes: [string, string][] = [["oceanWaves", path.getAttribute("d")!], ...land];
+  return { group, shapes, ops: [{ ...line, shape: "oceanWaves", alpha }, ...clear] };
 }
 
 /** sparse wave dashes clipped to the sea, with a clear gap along the coast */
 function drawCoastalWaves(): void {
   removeCoastalWaves();
   const { options: waveOptions, attrs } = styles.ocean.oceanWaves;
-  if (!waveOptions.render) return;
+  if (!waveOptions.render) return void Tiles.hide("oceanWaves");
   const group = ensureEl<SVGGElement>("oceanWaves");
 
   TIME && console.time("drawCoastalWaves");
@@ -145,6 +167,7 @@ function drawCoastalWaves(): void {
     seed: options.map.seed
   });
   const halo = rn((bandReach + waveOptions.halo * spacing) * 2, 2);
+  waveHalo = halo;
   const land = pack.features
     .filter(feature => feature?.land)
     .map(feature => `<use href="#feature_${feature.i}" fill="black" stroke="black" stroke-width="${halo}"></use>`)
@@ -156,11 +179,15 @@ function drawCoastalWaves(): void {
       <g stroke-linejoin="round">${land}</g>
     </mask>`
   );
-  group.innerHTML = path
-    ? /* html */ `<path d="${path}" fill="none" stroke="${attrs.stroke ?? "none"}" stroke-width="${attrs["stroke-width"] ?? 0.5}"${
-        attrs["stroke-dasharray"] ? ` stroke-dasharray="${attrs["stroke-dasharray"]}"` : ""
-      } opacity="${attrs.opacity ?? 1}" stroke-linecap="round" mask="url(#waves-mask)"></path>`
-    : "";
+  group.insertAdjacentHTML(
+    "afterbegin",
+    path
+      ? /* html */ `<path d="${path}" fill="none" stroke="${attrs.stroke ?? "none"}" stroke-width="${attrs["stroke-width"] ?? 0.5}"${
+          attrs["stroke-dasharray"] ? ` stroke-dasharray="${attrs["stroke-dasharray"]}"` : ""
+        } opacity="${attrs.opacity ?? 1}" stroke-linecap="round" mask="url(#waves-mask)"></path>`
+      : ""
+  );
+  Tiles.show("oceanWaves", "ocean", () => describeWaves(group));
   TIME && console.timeEnd("drawCoastalWaves");
 }
 

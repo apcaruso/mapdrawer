@@ -15,12 +15,13 @@ export interface FillOp {
   joined?: boolean; // one of several side by side: painted half a pixel past its outline, see paintFill
 }
 
-/** A line drawn along the outlines of a shape, the way SVG strokes them */
+/** A line drawn along the outlines of a shape, the way SVG strokes them, or cut out of what is painted so far */
 export interface LineOp {
   shape: string;
   stroke: string;
   width: number;
   alpha?: number;
+  cut?: boolean;
   dash?: number[];
   cap?: CanvasLineCap;
   join?: CanvasLineJoin;
@@ -42,6 +43,8 @@ export interface ShadowOp {
 }
 
 export type PaintOp = FillOp | LineOp | IconOp | MaskOp | ShadowOp;
+
+const isCut = (op: PaintOp): boolean => "cut" in op && op.cut === true;
 
 const MITER_LIMIT = 4; // of SVG; a canvas starts at 10
 
@@ -112,7 +115,7 @@ export function paintTile(ops: PaintOp[], tile: Tile, map: MapSize, painter: Pai
 
   for (const op of ops) {
     if (!("mask" in op) && !("shadow" in op)) {
-      if (paintOp(canvas, op, tile, box, painter)) painted = true;
+      if (paintOp(canvas, op, tile, box, painter) && !isCut(op)) painted = true; // a cut leaves less, not more
       continue;
     }
     if (!painted) continue;
@@ -208,9 +211,9 @@ function paintLine(canvas: Canvas2D, op: LineOp, box: Box, painter: Painter): bo
   const path = painter.getLine(op.shape, pad(box, getLineReach(op)), dash.length > 0);
   if (!path) return false;
 
-  canvas.globalCompositeOperation = "source-over";
+  canvas.globalCompositeOperation = op.cut ? "destination-out" : "source-over";
   canvas.globalAlpha = op.alpha ?? 1;
-  canvas.strokeStyle = op.stroke;
+  canvas.strokeStyle = op.cut ? "#000" : op.stroke;
   canvas.lineWidth = op.width;
   canvas.lineCap = op.cap ?? "butt";
   canvas.lineJoin = op.join ?? "miter";
