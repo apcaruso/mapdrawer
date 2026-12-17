@@ -28,6 +28,10 @@ function createPainter(shapes: Record<string, Record<string, Box>>) {
       miterLimit: 10,
       globalAlpha: 1,
       globalCompositeOperation: "source-over",
+      shadowColor: "transparent",
+      shadowBlur: 0,
+      shadowOffsetX: 0,
+      shadowOffsetY: 0,
       beginPath: () => {},
       rect: () => {},
       clip: () => {},
@@ -39,7 +43,11 @@ function createPainter(shapes: Record<string, Record<string, Box>>) {
         write(
           `fill ${path.names.join("+")} ${canvas.fillStyle} ${canvas.globalAlpha} ${canvas.globalCompositeOperation}${rule === "evenodd" ? "" : ` ${rule}`}`
         ),
-      drawImage: (source: { id: number }) => write(`draw ${source.id} ${canvas.globalCompositeOperation}`),
+      drawImage: (source: { id: number }, x: number, y: number) => {
+        const { shadowColor, shadowBlur, shadowOffsetX, shadowOffsetY } = canvas;
+        const shadow = shadowColor === "transparent" ? "" : ` shadow ${shadowBlur} ${shadowOffsetX} ${shadowOffsetY}`;
+        write(`draw ${source.id} ${canvas.globalCompositeOperation}${shadow}${x || y ? ` at ${x} ${y}` : ""}`);
+      },
       setLineDash: (dash: number[]) => write(`dash ${dash.join(" ")}`),
       stroke: (path: FakePath) =>
         write(
@@ -188,6 +196,39 @@ describe("paintTile", () => {
   it("does not paint a mask over an empty tile", () => {
     const { painter, log } = createPainter({ heights: { far }, land: { near } });
     const ops: PaintOp[] = [{ shape: "heights", fill: "#964" }, { mask: [{ shape: "land", fill: "#fff" }] }];
+    expect(paintTile(ops, tile, map, painter)).toBeNull();
+    expect(log.filter(line => line.includes("new"))).toHaveLength(1);
+  });
+
+  it("drops a shadow under what is painted, on a canvas as much larger as the shadow reaches", () => {
+    const { painter, log } = createPainter({ ice: { near } });
+    const ops: PaintOp[] = [{ shape: "ice", fill: "#eef" }, { shadow: { blur: 1, dx: 2, dy: 3 } }];
+    expect(paintTile(ops, tile, map, painter)).not.toBeNull();
+    expect(log).toEqual([
+      `1: new ${TILE_PIXELS + 24}`, // 3 of blur and 3 of offset, at 2 pixels a unit, on each side
+      "1: aim 2 0 0 2 -499 13",
+      "1: fill near #eef 1 source-over",
+      `2: new ${TILE_PIXELS + 24}`,
+      "2: aim 2 0 0 2 -499 13",
+      "2: aim 1 0 0 1 0 0",
+      "2: draw 1 source-over shadow 4 4 6",
+      "2: aim 2 0 0 2 -499 13",
+      `3: new ${TILE_PIXELS}`,
+      "3: draw 2 source-over at -12 -12"
+    ]);
+  });
+
+  it("paints what lies off the tile where its shadow reaches it", () => {
+    const beside = { x0: 240, y0: 10, x1: 250, y1: 90 }; // the tile is painted from 255
+    const { painter } = createPainter({ ice: { beside } });
+    expect(paintTile([{ shape: "ice", fill: "#eef" }], tile, map, painter)).toBeNull();
+    const ops: PaintOp[] = [{ shape: "ice", fill: "#eef" }, { shadow: { blur: 1, dx: 2, dy: 3 } }];
+    expect(paintTile(ops, tile, map, painter)).not.toBeNull();
+  });
+
+  it("drops no shadow on an empty tile", () => {
+    const { painter, log } = createPainter({ ice: { far } });
+    const ops: PaintOp[] = [{ shape: "ice", fill: "#eef" }, { shadow: { blur: 1, dx: 2, dy: 3 } }];
     expect(paintTile(ops, tile, map, painter)).toBeNull();
     expect(log.filter(line => line.includes("new"))).toHaveLength(1);
   });

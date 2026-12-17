@@ -169,6 +169,8 @@ function changeLakeSubtype(this: HTMLSelectElement): void {
 }
 
 const isStockGroup = (group: string) => group in Styles.defaults.lakes.groups;
+/** the lakes of a group; its tiles lie in it too */
+const getLakes = (group: Element): Element[] => Array.from(group.querySelectorAll(":scope > use"));
 function assignGroup(elements: Element[], group: string): void {
   for (const element of elements) {
     if (!element.hasAttribute("data-f")) continue;
@@ -184,7 +186,7 @@ function selectLakeGroup(): void {
   const groupSelect = ensureEl<HTMLSelectElement>("lakeGroup");
   groupSelect.options.length = 0; // remove all options
   select<SVGGElement, unknown>("#lakes")
-    .selectAll<SVGGElement, unknown>("g")
+    .selectAll<SVGGElement, unknown>(":scope > g")
     .each(function () {
       groupSelect.options.add(new Option(this.id, this.id, false, this.id === currentGroup));
     });
@@ -236,13 +238,13 @@ function createNewGroup(this: HTMLInputElement): void {
   styles.lakes.groups[group] ??= structuredClone(template);
 
   const basic = isStockGroup(oldGroup.id);
-  if (!basic && oldGroup.childElementCount === 1) {
+  if (!basic && getLakes(oldGroup).length === 1) {
     ensureEl<HTMLSelectElement>("lakeGroup").selectedOptions[0].remove();
     ensureEl<HTMLSelectElement>("lakeGroup").options.add(new Option(group, group, false, true));
     if (oldGroup.id !== group) delete styles.lakes.groups[oldGroup.id];
     oldGroup.id = group;
     oldGroup.dataset.group = group;
-    assignGroup(Array.from(oldGroup.children), group);
+    assignGroup(getLakes(oldGroup), group);
     drawLakeEmbellishments(Layers.get("lakes"));
     toggleNewGroupInput();
     ensureEl<HTMLInputElement>("lakeGroupName").value = "";
@@ -251,6 +253,9 @@ function createNewGroup(this: HTMLInputElement): void {
 
   // create a new group
   const newGroup = (selectedLake.node()!.parentNode as SVGGElement).cloneNode(false) as SVGGElement;
+  // the copy says it is shown as tiles, and is not yet
+  for (const { name } of Array.from(newGroup.attributes))
+    if (name.startsWith("data-tiles")) newGroup.removeAttribute(name);
   ensureEl("lakes").appendChild(newGroup);
   newGroup.id = group;
   newGroup.dataset.group = group;
@@ -281,10 +286,8 @@ function removeLakeGroup(): void {
         $(this).dialog("close");
         const freshwater = ensureEl("freshwater");
         const groupEl = ensureEl(group);
-        assignGroup(Array.from(groupEl.children), "freshwater");
-        while (groupEl.childNodes.length) {
-          freshwater.appendChild(groupEl.childNodes[0]);
-        }
+        assignGroup(getLakes(groupEl), "freshwater");
+        for (const lake of getLakes(groupEl)) freshwater.appendChild(lake); // its tiles go with the group
         groupEl.remove();
         drawLakeEmbellishments(Layers.get("lakes"));
         delete styles.lakes.groups[group];

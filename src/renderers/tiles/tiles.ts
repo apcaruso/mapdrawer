@@ -23,7 +23,7 @@ import {
   type MapSize,
   type Tile
 } from "./tile-grid";
-import { type FillOp, getLineReach, type IconOp, type LineOp, type PaintOp } from "./tile-painter";
+import { type FillOp, getLineReach, getShadowReach, type IconOp, type LineOp, type PaintOp } from "./tile-painter";
 import { canFade, fade, getFade, getRuns } from "./tile-sharing";
 import type { Shape, TileMessage, TileReply } from "./tile-worker";
 
@@ -33,6 +33,7 @@ export interface SurfaceParams {
   symbols?: Iterable<readonly [id: string, drawing: Drawing]>; // what the icons draw; the same object while it is
   ops: PaintOp[];
   masked?: boolean; // the tiles carry the mask of the group, which is taken off it meanwhile
+  filtered?: boolean; // and its filter, likewise
   hit?: "stroke" | "fill"; // the shapes stay in the group, unseen, for the pointer to find: by their outline or inside
   drawShapes?: (group: Element) => void; // the same picture as SVG shapes, for a file; not for shapes that stay
 }
@@ -105,10 +106,13 @@ export const TILED_LAYERS: LayerId[] = [
   "borders",
   "relief",
   "rivers",
-  "routes"
+  "states",
+  "routes",
+  "lakes",
+  "ice"
 ];
 
-const TILE_MARKS = ["data-tiles", "data-tiles-hit"]; // what a group shown as tiles is told by
+const TILE_MARKS = ["data-tiles", "data-tiles-hit", "data-tiles-filter"]; // what a group shown as tiles is told by
 const BASE_LEVEL = 0;
 const SCALE_SETTLE_MS = 80; // a zoom in flight crosses levels faster than their tiles can be painted:
 const FLIGHT_REFRESH_MS = 400; // it is followed now and then, see update, and for good once it holds still
@@ -190,6 +194,7 @@ function show(id: string, layer: LayerId, describe: Describe): boolean {
   params.group.setAttribute("data-tiles", params.masked ? "masked" : "shown");
   if (params.hit) params.group.setAttribute("data-tiles-hit", params.hit);
   else params.group.removeAttribute("data-tiles-hit");
+  params.group.toggleAttribute("data-tiles-filter", params.filtered === true);
   update();
   return true;
 }
@@ -335,7 +340,9 @@ const isStale = (): boolean => drawnOn !== null && drawnOn !== isOn();
 /** Take the tiles out of a copy of the map: they are images of this session, of no use in a file */
 function strip(root: ParentNode): void {
   for (const container of root.querySelectorAll(".tiles")) container.remove();
-  for (const name of TILE_MARKS) for (const group of root.querySelectorAll(`[${name}]`)) group.removeAttribute(name);
+  for (const name of [...TILE_MARKS, "data-shaped"]) {
+    for (const marked of root.querySelectorAll(`[${name}]`)) marked.removeAttribute(name);
+  }
 }
 
 /** In a copy of the map, draw as shapes what the map shows as tiles */
@@ -367,9 +374,13 @@ function flatten(ops: PaintOp[]): FlatOp[] {
     ...("stroke" in op && { reach: getLineReach(op), isDashed: Boolean(op.dash?.length) }),
     ...("fill" in op && { dx: op.dx ?? 0, dy: op.dy ?? 0 })
   });
-  return ops.flatMap(op =>
-    "mask" in op ? [{ ...still, key: "mask" }, ...op.mask.map(part => toFlat(part, "mask "))] : [toFlat(op, "")]
-  );
+  // what casts a shadow paints as far as the shadow falls
+  const cast = getShadowReach(ops);
+  const flat = ops.flatMap(op => {
+    if ("shadow" in op) return [{ ...still, key: `shadow ${JSON.stringify(op.shadow)}` }];
+    return "mask" in op ? [{ ...still, key: "mask" }, ...op.mask.map(part => toFlat(part, "mask "))] : [toFlat(op, "")];
+  });
+  return cast ? flat.map(op => ({ ...op, reach: op.reach + cast })) : flat;
 }
 
 function getShapeBox(key: string): Box | null | undefined {

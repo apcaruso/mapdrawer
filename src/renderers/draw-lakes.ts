@@ -1,5 +1,18 @@
-import type { Layer } from "@/components/layers";
+import { type Layer, Layers } from "@/components/layers";
+import { getFeatureShape, getLandShapes, getWaterCover } from "./draw-landmass";
 import { getLakeRipples } from "./lake-ripples";
+import { getShadow } from "./tiles/filter-style";
+import { getLineStyle } from "./tiles/line-style";
+import type { PaintOp } from "./tiles/tile-painter";
+import { type SurfaceParams, Tiles } from "./tiles/tiles";
+
+const surfaceIds = new WeakMap<Element, string>(); // by group, not by its name: the lakes editor renames groups
+let named = 0;
+function getSurfaceId(group: Element): string {
+  if (!surfaceIds.has(group)) surfaceIds.set(group, `lakes-${++named}`);
+  return surfaceIds.get(group)!;
+}
+const getGroups = (layer: Layer): SVGGElement[] => Array.from(layer.getEl().querySelectorAll(":scope > g"));
 
 export function drawLakes(layer: Layer): void {
   const groups = Array.from(layer.getEl().children);
@@ -20,8 +33,50 @@ export function drawLakes(layer: Layer): void {
     uses[group].push(use);
   }
 
-  for (const group of groups) group.replaceChildren(...(uses[group.id] || []));
+  for (const group of groups) {
+    const tiles = group.querySelector(":scope > .tiles"); // the tiles of the group stay, over its shapes
+    group.replaceChildren(...(uses[group.id] || []), ...(tiles ? [tiles] : []));
+  }
   drawLakeEmbellishments(layer);
+}
+
+/** the lakes stay in their groups when the layer is turned off: only their tiles go */
+export function removeLakeTiles(layer: Layer): void {
+  for (const group of getGroups(layer)) Tiles.hide(getSurfaceId(group));
+}
+
+/** Show the lakes of each group as tiles where they can be. The mask of the layer comes off it with the last group */
+function tile(layer: Layer): void {
+  if (!Layers.isOn("lakes")) return;
+  for (const group of getGroups(layer)) Tiles.show(getSurfaceId(group), "lakes", () => describeLakes(group));
+}
+
+/**
+ * the lakes of a group, filled and outlined, over the shadow of its filter and cut by the water mask of the layer:
+ * the tiles carry both. Ripples are left to the shapes
+ */
+function describeLakes(group: Element): SurfaceParams | null {
+  const lakes = Array.from(
+    group.querySelectorAll(":scope > use[data-f]"),
+    use => pack.features[Number(use.getAttribute("data-f"))]
+  );
+  const style = getComputedStyle(group);
+  const line = getLineStyle(group);
+  const shadow = getShadow(group);
+  const isRippled = (styles.lakes.groups[group.id]?.options.embellishment ?? "none") !== "none";
+  const isPlain = line !== undefined && shadow !== undefined && !style.fill.includes("url(") && !isRippled;
+  if (!lakes.length || lakes.some(lake => !lake) || !isPlain) return null;
+
+  const shapes = lakes.map(getFeatureShape);
+  const ops: PaintOp[] = [];
+  for (const [shape] of shapes) {
+    if (style.fill !== "none") ops.push({ shape, fill: style.fill, alpha: Number(style.fillOpacity), rule: "nonzero" });
+    if (line) ops.push({ shape, ...line });
+  }
+  if (!ops.length) return null;
+  if (shadow) ops.push({ shadow });
+  ops.push({ mask: getWaterCover("#000") });
+  return { group, shapes: [...shapes, ...getLandShapes()], ops, masked: true, filtered: Boolean(shadow), hit: "fill" };
 }
 
 /** the ripple masks in deftemp live as long as the ripple paths in the lake groups */
@@ -29,8 +84,14 @@ export function removeLakeEmbellishments(): void {
   for (const node of document.querySelectorAll("[data-lake-embellishment]")) node.remove();
 }
 
+/** what follows the group a lake is in: its ripples, and the tiles that show it */
 export function drawLakeEmbellishments(layer: Layer): void {
   removeLakeEmbellishments();
+  drawRipples(layer);
+  tile(layer);
+}
+
+function drawRipples(layer: Layer): void {
   const defs = document.getElementById("deftemp");
   if (!defs) return;
   const islands = pack.features

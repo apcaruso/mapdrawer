@@ -12,7 +12,7 @@ import { drawGrid } from "@/renderers/draw-grid";
 import { drawHeightmap } from "@/renderers/draw-heightmap";
 import { drawIce } from "@/renderers/draw-ice";
 import { drawJourneys } from "@/renderers/draw-journeys";
-import { drawLakes } from "@/renderers/draw-lakes";
+import { drawLakes, removeLakeTiles } from "@/renderers/draw-lakes";
 import { drawLandmass } from "@/renderers/draw-landmass";
 import { redrawLegend } from "@/renderers/draw-legend";
 import { drawMarkers } from "@/renderers/draw-markers";
@@ -293,7 +293,8 @@ const mapLayers = [
     parent: "viewbox",
     children: ["freshwater", "salt", "sinkhole", "frozen", "lava", "dry"].map(id => ({ id, tag: "g" })),
     keepContent: true,
-    draw: drawLakes
+    draw: drawLakes,
+    erase: removeLakeTiles
   }),
   new Layer({ id: "biomes", parent: "viewbox", draw: drawBiomes }),
   new Layer({ id: "cells", parent: "viewbox", draw: drawCells }),

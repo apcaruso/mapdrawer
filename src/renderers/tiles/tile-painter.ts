@@ -35,13 +35,26 @@ export interface MaskOp {
   mask: FillOp[];
 }
 
-export type PaintOp = FillOp | LineOp | IconOp | MaskOp;
+/** Under what is painted so far, its shadow: the drop shadow of an SVG filter, black, blurred and moved */
+export interface ShadowOp {
+  shadow: { blur: number; dx: number; dy: number }; // the deviation of the blur and the offset, in map units
+}
+
+export type PaintOp = FillOp | LineOp | IconOp | MaskOp | ShadowOp;
 
 const MITER_LIMIT = 4; // of SVG; a canvas starts at 10
 
 /** how far from an outline its line paints: half its width, or the tip of a mitred corner */
 export const getLineReach = ({ width, join }: Pick<LineOp, "width" | "join">): number =>
   (width / 2) * (join === "round" || join === "bevel" ? 1 : MITER_LIMIT);
+
+/** how far from what casts them the shadows of a surface still show */
+export const getShadowReach = (ops: PaintOp[]): number =>
+  ops.reduce((most, op) => {
+    if (!("shadow" in op)) return most;
+    const { blur, dx, dy } = op.shadow;
+    return Math.max(most, 3 * blur + Math.max(Math.abs(dx), Math.abs(dy)));
+  }, 0);
 
 export interface Outline {
   box: Box;
@@ -67,6 +80,10 @@ export type Canvas2D = Pick<
   | "save"
   | "setLineDash"
   | "setTransform"
+  | "shadowBlur"
+  | "shadowColor"
+  | "shadowOffsetX"
+  | "shadowOffsetY"
   | "stroke"
   | "strokeStyle"
   | "transform"
@@ -85,25 +102,43 @@ export const TILE_PIXELS = TILE_SIZE + 2 * GUTTER;
 
 /** The tile of a surface, or null when nothing of the surface shows on it */
 export function paintTile(ops: PaintOp[], tile: Tile, map: MapSize, painter: Painter): Canvas2D | null {
-  const box = getPaintedBox(tile);
-  const canvas = createLayer(tile, map, painter);
+  const density = getDensity(tile.level);
+  // a shadow falls on the tile from what lies off it: that much more is painted around, and cut off at the end
+  const margin = Math.ceil(getShadowReach(ops) * density);
+  const box = pad(getPaintedBox(tile), margin / density);
+  let canvas = createLayer(tile, map, painter, margin);
   let painted = false;
 
   for (const op of ops) {
-    if (!("mask" in op)) {
+    if (!("mask" in op) && !("shadow" in op)) {
       if (paintOp(canvas, op, tile, box, painter)) painted = true;
       continue;
     }
     if (!painted) continue;
-    const mask = createLayer(tile, map, painter);
-    painted = op.mask.map(part => paintFill(mask, part, box, painter)).some(Boolean);
-    canvas.globalCompositeOperation = "destination-in";
-    canvas.globalAlpha = 1;
-    canvas.setTransform(1, 0, 0, 1, 0, 0);
-    canvas.drawImage(mask.canvas, 0, 0);
-    aim(canvas, tile);
+    const layer = createLayer(tile, map, painter, margin);
+    if ("mask" in op) {
+      painted = op.mask.map(part => paintFill(layer, part, box, painter)).some(Boolean);
+      canvas.globalCompositeOperation = "destination-in";
+      canvas.globalAlpha = 1;
+      canvas.setTransform(1, 0, 0, 1, 0, 0);
+      canvas.drawImage(layer.canvas, 0, 0);
+      aim(canvas, tile, margin);
+      continue;
+    }
+    layer.setTransform(1, 0, 0, 1, 0, 0);
+    layer.shadowColor = "#000";
+    layer.shadowBlur = 2 * op.shadow.blur * density; // a canvas blurs by half of it
+    layer.shadowOffsetX = op.shadow.dx * density;
+    layer.shadowOffsetY = op.shadow.dy * density;
+    layer.drawImage(canvas.canvas, 0, 0);
+    layer.shadowColor = "transparent";
+    aim(layer, tile, margin);
+    canvas = layer;
   }
-  return painted ? canvas : null;
+  if (!painted || !margin) return painted ? canvas : null;
+  const cut = painter.createCanvas(TILE_PIXELS);
+  cut.drawImage(canvas.canvas, -margin, -margin);
+  return cut;
 }
 
 /** false when the op leaves the tile as it was */
@@ -115,15 +150,16 @@ function paintOp(canvas: Canvas2D, op: FillOp | LineOp | IconOp, tile: Tile, box
   return painter.paintIcons(canvas, op.icons, box, getDensity(tile.level));
 }
 
-/** map units to the pixels of the tile */
-function aim(canvas: Canvas2D, tile: Tile): void {
+/** map units to the pixels of the tile, on a canvas with a margin around it */
+function aim(canvas: Canvas2D, tile: Tile, margin: number): void {
   const density = getDensity(tile.level);
-  canvas.setTransform(density, 0, 0, density, GUTTER - tile.column * TILE_SIZE, GUTTER - tile.row * TILE_SIZE);
+  const edge = GUTTER + margin;
+  canvas.setTransform(density, 0, 0, density, edge - tile.column * TILE_SIZE, edge - tile.row * TILE_SIZE);
 }
 
-function createLayer(tile: Tile, { width, height }: MapSize, painter: Painter): Canvas2D {
-  const canvas = painter.createCanvas(TILE_PIXELS);
-  aim(canvas, tile);
+function createLayer(tile: Tile, { width, height }: MapSize, painter: Painter, margin: number): Canvas2D {
+  const canvas = painter.createCanvas(TILE_PIXELS + 2 * margin);
+  aim(canvas, tile, margin);
   canvas.beginPath();
   canvas.rect(0, 0, width, height);
   canvas.clip(); // nothing is painted off the map

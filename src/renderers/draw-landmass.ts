@@ -24,6 +24,12 @@ export const getLandShapes = (): [string, string][] => getLandFeatures().map(get
 export const getLandCover = (fill: string): FillOp[] =>
   getLandFeatures().map(feature => ({ shape: getShapeId(feature), fill, cut: feature.type === "lake" }));
 
+/** what the water mask lets through: the whole map, the islands cut out of it, the lakes filled back in */
+export const getWaterCover = (fill: string): FillOp[] => [
+  { fill },
+  ...getLandFeatures().map(feature => ({ shape: getShapeId(feature), fill, cut: feature.type !== "lake" }))
+];
+
 /**
  * The landmass is a plain rect shown through the land mask, or tiles of the same picture. The layer also owns the
  * shared feature geometry in defs: the coastline and lakes layers reference it, so it is drawn before both of them

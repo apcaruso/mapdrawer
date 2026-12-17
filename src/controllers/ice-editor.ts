@@ -3,7 +3,7 @@ import { closeDialogs, destroyDialog } from "@/components/dialog/dialog-helpers"
 import { Layers } from "@/components/layers";
 import { clearMainTip, tip } from "@/components/tooltips";
 import { applyDefaultViewboxEvents } from "@/components/viewbox-events";
-import { redrawIceberg } from "@/renderers/draw-ice";
+import { redrawIceberg, setIceEdited } from "@/renderers/draw-ice";
 import { ensureEl, getPointer, parseTransform } from "../utils";
 
 let selectedIce: Selection<SVGElement, unknown, HTMLElement, unknown>;
@@ -29,8 +29,9 @@ function open(element: SVGElement): void {
   sizeInput.style.display = isGlacier ? "none" : "inline-block";
   if (!isGlacier) sizeInput.value = String(iceElement && "size" in iceElement ? iceElement.size : "");
 
+  setIceEdited(true);
   select<SVGGElement, unknown>("#ice")
-    .selectAll<SVGElement, unknown>("*")
+    .selectAll<SVGElement, unknown>("polygon")
     .classed("draggable", true)
     .call(drag<SVGElement, unknown>().on("drag", dragElement));
 
@@ -136,9 +137,10 @@ function dragElement(this: SVGElement, event: any): void {
 function closeEditor(): void {
   const wasAdding = ensureEl("iceNew").classList.contains("pressed");
   select<SVGGElement, unknown>("#ice")
-    .selectAll<SVGElement, unknown>("*")
+    .selectAll<SVGElement, unknown>("polygon")
     .classed("draggable", false)
     .on(".drag", null);
+  setIceEdited(false);
   clearMainTip();
   ensureEl("iceNew").classList.remove("pressed");
   if (wasAdding) applyDefaultViewboxEvents();

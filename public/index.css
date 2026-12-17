@@ -213,6 +213,22 @@ a {
   pointer-events: fill;
 }
 
+/* tiles painted with the filter of their layer in them */
+[data-tiles-filter] {
+  filter: none;
+}
+
+/* the states shown as tiles keep their shapes, unseen: the halos are clipped by them */
+#statesBody[data-tiles] > path {
+  fill: none;
+  stroke: none;
+}
+
+/* the ice shown over its tiles, from the end of an edit until they show it */
+#ice[data-shaped] > polygon {
+  visibility: visible;
+}
+
 /* a river shown over its tiles: the one being edited, and the outline of one pointed at in a list */
 #rivers[data-tiles-hit] > path:is([data-shaped], [stroke]) {
   visibility: visible;
@@ -230,6 +246,11 @@ a {
 
 #lakes {
   mask: url(#water);
+}
+
+/* the tiles of the lakes carry that mask: it comes off the layer when no group of it is left as shapes */
+#lakes:not(:has(> g:not([data-tiles]) > *)) {
+  mask: none;
 }
 
 #lakes,

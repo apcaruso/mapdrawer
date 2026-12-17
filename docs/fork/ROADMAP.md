@@ -1292,6 +1292,99 @@ tra il codice di prima e questo):
   dipingono. Ora dipingono il 40% in meno.
 - **Nessuna misura con una GPU.**
 
+### Cosa fa lo Step 10, Fase 2: ghiacci, laghi e stati a tasselli
+
+**Il problema.** A ogni ridisegno della vista (ogni fotogramma di uno spostamento, ogni atterraggio di uno zoom)
+il browser ridisegna da capo i gruppi rimasti forme SVG. Misura del costo di un ridisegno intero della vista
+ferma, politica, 50k celle, un gruppo tolto alla volta: 210–243 ms di rasterizzazione, di cui
+- **l'ombra dei ghiacci** (`filter` su `#ice`) circa 50 ms, il 22%, anche senza ghiaccio in vista: il filtro
+  lavora su tutta la vista;
+- **la maschera dei laghi** (`mask` su `#lakes`) 20–25 ms, il 10%;
+- **gli stati** 20–40 ms, fra riempimenti e maschera della terra;
+- **le opacità** dei gruppi di confini, strade, ghiacci e laghi 13–25 ms in tutto;
+- **aloni ed etichette** quasi nulla.
+
+**Rimedio.** I tre gruppi passano a tasselli, e i tasselli portano dentro il filtro e la maschera del gruppo,
+che il browser non applica più.
+- **Ghiacci** (`draw-ice.ts`). Una forma sola per tutti i pezzi, riempita e contornata. I poligoni restano nel
+  gruppo, non visti, per il puntatore. Con l'editor dei ghiacci aperto tornano forme: l'editor sposta i poligoni
+  stessi. Alla chiusura restano in vista finché i tasselli non li mostrano (`data-shaped`).
+- **L'ombra dipinta dai worker** (`ShadowOp`, `filter-style.ts`). Un filtro è riconosciuto come ombra se sfoca
+  l'alfa di ciò che filtra, lo sposta o no, e ci mette sopra l'originale: i tre `dropShadow` dell'app. Il
+  tassello è dipinto più largo di quanto l'ombra arriva e poi ritagliato, così l'ombra di ciò che sta nel
+  tassello accanto cade anche in questo. Un altro filtro lascia il gruppo a forme.
+- **Laghi** (`draw-lakes.ts`). Un insieme di tasselli per gruppo di laghi, con l'ombra del gruppo e il taglio
+  della maschera dell'acqua dipinti dentro (`getWaterCover`). La maschera viene tolta dal layer quando nessun
+  gruppo è rimasto a forme (regola `:has` in `index.css`). Un gruppo con le increspature resta a forme.
+- **Stati** (`draw-states.ts`). I riempimenti nell'ordine in cui il gruppo li disegna, tagliati dalla maschera
+  della terra dipinta dentro. Le forme restano nel gruppo senza riempimento: gli aloni sono ritagliati su di
+  loro. L'editor della diplomazia, che ricolora le forme, richiama `tileStates`.
+- **Stati con un filtro.** Uno che legge l'alfa (ombra, contorno) lascia gli stati a forme: nei tasselli i
+  riempimenti sono sfumati al bordo, e fra due stati vicini l'ombra si vedrebbe come una riga scura. Un altro
+  (*splotch* dello stile *cinderwood*) lavora sui tasselli, con la maschera lasciata al gruppo perché viene dopo.
+- **Difetto già presente, corretto.** Chiudendo l'editor della diplomazia gli stati tenevano i colori delle
+  relazioni: `Layers.show` non ridisegna un layer già acceso. Ora sono ridisegnati.
+
+**Misure** (politica, 50k celle, zoom fluido, prove alternate tra il codice di prima e questo).
+
+| | Prima | Dopo |
+|---|---|---|
+| Un ridisegno della vista ferma a scala 1: rasterizzazione | 211–242 ms | 163–181 ms |
+| Lo stesso a scala 3 | 205–239 ms | 133–167 ms |
+| Lo stesso a scala 10 | 202–282 ms | 142–150 ms |
+| Zoom avanti da scala 1 a 10: attesa al primo atterraggio | 159–165 ms | 84–132 ms |
+| Zoom avanti: attesa all'ultimo atterraggio | 248–285 ms | 200–234 ms |
+| Zoom avanti: pausa più lunga fra due immagini nuove | 221–231 ms | 143–198 ms |
+| Zoom avanti: rasterizzazione | 1,4–1,7 s | 1,5–1,7 s |
+| Zoom avanti: lavoro del thread principale per i fotogrammi | 589–654 ms | 706–880 ms |
+| Zoom indietro: rasterizzazione | 3,6–4,8 s | 2,4–2,8 s |
+| Zoom indietro: attese agli atterraggi | 185–304 ms | 107–209 ms |
+| Zoom indietro: pausa più lunga fra due immagini nuove | 274–339 ms | 170–182 ms |
+| Zoom indietro: fotogrammi mostrati | 62–77 | 83–93 |
+| Zoom indietro: lavoro del thread principale per i fotogrammi | 1,7–2,2 s | 1,2–1,4 s |
+| Spostamento: fotogrammi mostrati | 62 | 62–64 |
+| Spostamento: rasterizzazione | 193–196 ms | 199–223 ms |
+| Spostamento: lavoro del thread principale per i fotogrammi | 614–625 ms | 685–782 ms |
+
+- **A un atterraggio il livello della mappa costa meno della metà**: nello zoom indietro da 31–41 piastrelle
+  in 307–550 ms a 22–65 in 111–202 ms.
+- **Lo spostamento paga i tasselli in più.** Stessi fotogrammi (62–64 è il tetto della prova), ma il thread
+  principale lavora il 15–20% in più: circa 6 ms a fotogramma invece di 5. Il ricalcolo dei livelli del browser
+  passa da 143–163 a 193–253 ms in tutto il gesto. Con i tre gruppi riportati a forme nello stesso codice
+  torna a 618 e 158 ms. Viene da stati e laghi, che hanno tasselli da far arrivare lungo il gesto; i ghiacci,
+  fuori vista, non pesano. Con i tasselli già al loro posto la differenza è 492 ms contro 419.
+- **Lo zoom avanti** paga lo stesso lavoro in più del thread principale, e ha le attese più corte.
+
+**Verifiche** (50k celle, tasselli accesi).
+- **Ghiacci.** Tasselli e forme coincidono salvo la sfumatura dei bordi e un'ombra più morbida. Il clic trova
+  il pezzo e apre l'editor; trascinato, il pezzo segue; chiuso l'editor tornano i tasselli. Riempimento
+  cambiato, filtro tolto, ombra più larga: ridipinti. Filtro *splotch*: forme. Pezzo aggiunto e tolto.
+- **Laghi.** Tasselli contro forme a scala 1, 5 e 14: nessun pixel oltre 64 livelli su 255. Il clic trova il
+  lago. Lago passato a un altro gruppo, a un gruppo nuovo, gruppo rinominato e tolto: i tasselli seguono.
+  Increspature accese: quel gruppo a forme e la maschera di nuovo sul layer. Ombra dello stile dipinta.
+- **Stati.** Tasselli contro forme a scala 1, 4 e 12, con e senza aloni: nessun pixel oltre 64 livelli. Colori
+  della diplomazia nei tasselli come nelle forme, e colori propri al ritorno. Stato ricolorato, opacità, filtri.
+- **Per tutti e tre.** Layer spento e riacceso, editor dell'altimetria, salvataggio `.map` e copia per
+  l'esportazione senza tasselli né segni.
+- **Il resto.** Le prove di tasselli, strade, linee, fiumi, esportazione e scambio dei livelli con i worker
+  rallentati: nessun errore, riquadro peggiore 516 pixel su 12.000 come prima sulla fisica, 155 sulla politica.
+  Nove stili, tasselli contro
+  forme: gli stessi pixel oltre 64 livelli di prima (*default* 1.704 contro 1.692, *night* 1.323 contro 1.335,
+  *light* 3.848 contro 3.835, *darkSeas* 18.565 contro 18.577).
+- Test nuovi in `filter-style.test.ts`, `tile-painter.test.ts` e `tile-sharing.test.ts`.
+
+**Limiti noti.**
+- **L'ombra dei tasselli è più morbida** di quella SVG, che l'app disegna senza sfumare i bordi.
+- **Solo le ombre sono dipinte.** Con un altro filtro ghiacci e laghi restano forme, con il costo di prima.
+- **Un gruppo di laghi con le increspature** resta a forme e riporta la maschera sul layer.
+- **I gruppi di laghi non condividono i tasselli**: ognuno porta la sua maschera.
+- **Dopo un cambio di gruppo di un lago** i tasselli seguono in 0,3–0,5 s.
+- **Lo spostamento costa di più al thread principale**, come nelle misure. Rimedi da provare: un insieme di
+  tasselli solo per i gruppi di laghi, e meno scambi di tasselli per fotogramma durante il gesto.
+- **Le opacità dei gruppi** costano ancora 13–25 ms a ridisegno: si possono dipingere nei tasselli.
+- **Ai livelli profondi** il margine per l'ombra cresce con lo zoom: va limitato prima della Fase 3.
+- **Nessuna misura con una GPU.**
+
 ### Misure dopo lo Step 1
 
 Dev server, Chromium headless.
