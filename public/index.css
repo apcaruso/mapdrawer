@@ -95,6 +95,12 @@ iframe {
   will-change: opacity;
 }
 
+/* the burg icons are a layer of their own: they come and go by the hundred as the map moves, and past some 250
+   changes in one frame a browser draws again the whole layer they are in. Theirs is cheap to draw, the map is not */
+[data-smooth-zoom] #icons {
+  will-change: opacity;
+}
+
 /* a map scaled past the window would stretch what the page can scroll to, and the browser would work the layers of
    the whole page out again on every frame: a fixed box stretches nothing */
 [data-smooth-zoom] #map {

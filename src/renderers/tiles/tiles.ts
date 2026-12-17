@@ -10,13 +10,16 @@ import { type Box, getBox, getChangedBox, intersects, pad, shift, union } from "
 import type { Drawing } from "./symbol-drawing";
 import {
   GUTTER,
+  getCover,
   getDensity,
   getLevel,
+  getSeen,
   getSpan,
   getTileBox,
   getTileKey,
   getTiles,
   isPainting,
+  isWithin,
   type MapSize,
   type Tile
 } from "./tile-grid";
@@ -67,8 +70,8 @@ interface Surface {
   level: number; // the level shown on top
   tiles: Map<string, TileState>;
   container: SVGGElement;
-  clip: SVGPathElement; // hides the other levels where the top one is painted
-  levels: Map<number, SVGGElement>;
+  anchors: SVGRectElement[]; // as large as the tiles together, never changed: before and after the patches, see arrange
+  patches: Map<string, SVGSVGElement>; // the parts in sight of the tiles under the top level
 }
 
 interface Job {
@@ -346,12 +349,10 @@ function createSvg<T extends SVGElement>(tag: string, attrs: Record<string, stri
 function createSurface(id: string, layer: LayerId, describe: Describe, params: SurfaceParams, ops: FlatOp[]): Surface {
   // the images take no clicks: what is under the pointer is found the way it was, by the map and its tools
   const container = createSvg<SVGGElement>("g", { class: "tiles", "pointer-events": "none" });
-  const clipPath = createSvg("clipPath", { id: `tiles-clip-${id}` });
-  const clip = createSvg<SVGPathElement>("path", { "clip-rule": "evenodd" });
-  clipPath.append(clip);
-  container.append(clipPath);
+  const anchors = [0, 1].map(() => createSvg<SVGRectElement>("rect", { fill: "none" }));
+  container.append(...anchors);
   params.group.append(container);
-  const tiles = new Map<string, TileState>();
+  const [tiles, patches] = [new Map<string, TileState>(), new Map<string, SVGSVGElement>()];
   return {
     id,
     layer,
@@ -363,20 +364,9 @@ function createSurface(id: string, layer: LayerId, describe: Describe, params: S
     level: BASE_LEVEL,
     tiles,
     container,
-    clip,
-    levels: new Map()
+    anchors,
+    patches
   };
-}
-
-function getLevelGroup(surface: Surface, level: number): SVGGElement {
-  let group = surface.levels.get(level);
-  if (!group) {
-    group = createSvg<SVGGElement>("g", { "data-level": level });
-    const finer = [...surface.levels].filter(([other]) => other > level).sort(([a], [b]) => a - b)[0];
-    surface.container.insertBefore(group, finer?.[1] ?? null); // finer levels are painted over coarser ones
-    surface.levels.set(level, group);
-  }
-  return group;
 }
 
 function discard(surface: Surface, tile: TileState): void {
@@ -451,25 +441,97 @@ function update(): void {
   pump();
 }
 
-/** the level groups as the tiles are: empty ones gone, every level but the top one hidden where the top one is painted */
+/**
+ * Show each tile where no level above it is in the way: whole, or in patches all around the tiles above. One clip
+ * over a level would do the same, but a browser draws again all a clip covers each time the clip changes, and the
+ * whole view with it. A patch that comes or goes has it draw that patch alone.
+ *
+ * A level is in the way where its tiles fill a box, and shows there alone: a tile shown on its own would take a
+ * patch of its own out of each level under it, and past some 250 elements changed in one frame a browser gives up
+ * telling them apart and draws the whole view again.
+ *
+ * The anchors draw nothing and keep it so. What a browser draws first after a clip stands for all that follows: were
+ * it an image, the whole view would be drawn again when that image goes. And a patch on its own, far from the rest of
+ * its group, is given a layer of its own, and so is all that lies over it: the first anchor is as large as all the
+ * tiles together
+ */
 function arrange(surface: Surface): void {
-  const used = new Set(Array.from(surface.tiles.values(), tile => tile.level));
-  for (const [level, group] of surface.levels) {
-    if (!used.has(level) && !group.childElementCount) {
-      group.remove();
-      surface.levels.delete(level);
-    } else if (level === surface.level) group.removeAttribute("clip-path");
-    else group.setAttribute("clip-path", `url(#tiles-clip-${surface.id})`);
+  for (const anchor of surface.anchors) place(anchor);
+
+  const levels = new Map<number, TileState[]>();
+  for (const tile of surface.tiles.values()) levels.set(tile.level, [...(levels.get(tile.level) ?? []), tile]);
+  const isTop = (level: number) => Number(level === surface.level);
+  const order = [...levels.keys()].sort((a, b) => isTop(b) - isTop(a) || b - a); // the top one, then finer over coarser
+
+  const covers: Box[] = [];
+  const parts = new Map<string, { tile: TileState; part: Box }>();
+  for (const [index, level] of order.entries()) {
+    const tiles = levels.get(level)!;
+    const isLowest = index === order.length - 1; // nothing shows under it: its tiles need not fill a box
+    const cover = isLowest ? null : getCover(tiles, tile => tile.shown >= 0);
+    for (const tile of tiles) {
+      if (!tile.image) continue;
+      const isShown = isLowest || (cover !== null && isWithin(tile.box, cover));
+      const painted = pad(tile.box, GUTTER / getDensity(level));
+      const isWhole = isShown && getSeen(painted, covers)[0] === painted; // nothing above it took any of it
+      if (isWhole) tile.image.removeAttribute("visibility");
+      else if (!tile.image.hasAttribute("visibility")) tile.image.setAttribute("visibility", "hidden");
+      if (isWhole || !isShown) continue;
+      for (const part of getSeen(tile.box, covers)) {
+        parts.set(`${tile.key} ${tile.url} ${Object.values(part)}`, { tile, part });
+      }
+    }
+    if (cover) covers.push(cover);
   }
 
-  const holes = Array.from(surface.tiles.values())
-    .filter(tile => tile.level === surface.level && tile.shown >= 0)
-    .map(({ box }) => `M${box.x0},${box.y0}H${box.x1}V${box.y1}H${box.x0}Z`);
-  // around the map and no further: zoomed in, a browser gives up on the holes of an outline too large in pixels
+  for (const [key, patch] of surface.patches) {
+    if (parts.has(key)) continue;
+    patch.remove();
+    surface.patches.delete(key);
+  }
+  for (const [key, { tile, part }] of parts) {
+    if (surface.patches.has(key)) continue;
+    const patch = createPatch(tile, part, GUTTER / getDensity(surface.level));
+    surface.container.insertBefore(patch, surface.anchors[1]);
+    surface.patches.set(key, patch);
+  }
+}
+
+/** as large as all the tiles may cover: the base level, which reaches past the far edges of the map */
+function place(anchor: SVGRectElement): void {
+  const [span, reach] = [getSpan(BASE_LEVEL), GUTTER / getDensity(BASE_LEVEL)];
   const { width, height } = options.map.graph;
-  const edge = getSpan(BASE_LEVEL);
-  const d = `M${-edge},${-edge}H${width + edge}V${height + edge}H${-edge}Z${holes.join("")}`;
-  if (surface.clip.getAttribute("d") !== d) surface.clip.setAttribute("d", d);
+  const size = {
+    width: Math.ceil(width / span) * span + 2 * reach,
+    height: Math.ceil(height / span) * span + 2 * reach
+  };
+  for (const [name, value] of Object.entries({ x: -reach, y: -reach, ...size })) {
+    if (anchor.getAttribute(name) !== String(value)) anchor.setAttribute(name, String(value));
+  }
+}
+
+/**
+ * Keep what a group draws in one layer of the browser, for a group that is a layer of its own: without a first
+ * element as large as the rest together, a browser makes a layer of each piece that lies far from the others
+ */
+function anchor(group: Element): void {
+  const first = group.querySelector<SVGRectElement>(":scope > rect.tiles:first-child");
+  const rect = first ?? createSvg<SVGRectElement>("rect", { class: "tiles", fill: "none", "pointer-events": "none" });
+  if (!first) group.prepend(rect);
+  place(rect);
+}
+
+/** a part of a tile on its own, a pixel past its edges like the tiles themselves: no seam shows between neighbours */
+function createPatch(tile: TileState, part: Box, edge: number): SVGSVGElement {
+  const reach = GUTTER / getDensity(tile.level);
+  const [x, y] = [Math.max(part.x0 - edge, tile.box.x0 - reach), Math.max(part.y0 - edge, tile.box.y0 - reach)];
+  const width = Math.min(part.x1 + edge, tile.box.x1 + reach) - x;
+  const height = Math.min(part.y1 + edge, tile.box.y1 + reach) - y;
+  const patch = createSvg<SVGSVGElement>("svg", { x, y, width, height, viewBox: `${x} ${y} ${width} ${height}` });
+  const image = tile.image!.cloneNode() as SVGImageElement;
+  image.removeAttribute("visibility");
+  patch.append(image);
+  return patch;
 }
 
 /** hand the idle workers the tiles that need paint most: the base first, then the view from its middle outwards */
@@ -586,7 +648,7 @@ function present(surface: Surface, tile: TileState, url: string | null, version:
   image.addEventListener("load", () => finish(true), { once: true });
   image.addEventListener("error", () => finish(false), { once: true });
   loading++;
-  getLevelGroup(surface, tile.level).append(image);
+  surface.container.append(image);
 }
 
 function discardImage({ image, url }: { image: SVGImageElement | null; url: string }): void {
@@ -634,8 +696,7 @@ function showReady(): void {
       if (!tile.ready) continue;
       const { image, url, version } = tile.ready;
       discardImage(tile);
-      image?.removeAttribute("visibility");
-      Object.assign(tile, { image, url, shown: version, ready: null });
+      Object.assign(tile, { image, url, shown: version, ready: null }); // made visible where it shows, by arrange
       if (tile.pending === version) tile.pending = -1;
     }
   }
@@ -647,4 +708,4 @@ ViewportLayers.register({
   isRaster: true
 });
 
-export const Tiles = { isOn, show, hide, setShape, isStale, strip, isSettled };
+export const Tiles = { isOn, show, hide, setShape, isStale, strip, isSettled, anchor };

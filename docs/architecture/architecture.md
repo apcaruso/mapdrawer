@@ -690,6 +690,13 @@ reflow. **Minimising element count is the single biggest rendering lever.**
 - **A reconcile touches only what comes or goes.** An element that stays keeps its element: one
   written again is drawn again. And a group with a mask or a filter is drawn again whole when a
   child comes or goes, as its box changes: such a layer goes to tiles, which carry the mask.
+- **Few changes in a frame, none far from the rest.** Chromium keeps at most 256 boxes to draw
+  again for a layer of its own in one frame: past that it draws again all they span, the view. And
+  content far from the rest of its layer becomes a layer of its own, as does all that lies over it.
+  So the tiles hide a level under another by complete boxes of tiles, with no clip (`getCover`,
+  `getSeen`), and each group of tiles starts and ends with an unseen `rect.tiles` as large as the
+  tile grid. A group whose children come and go by the hundred is a layer of its own, where a
+  redraw is cheap: the burg icons, hinted in the stylesheet and held together by `Tiles.anchor`.
 
 ## Controllers (listeners & cleanup)
 

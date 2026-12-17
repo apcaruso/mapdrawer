@@ -1,5 +1,6 @@
 import { Layers } from "@/components/layers";
 import type { Burg } from "@/generators/burgs-generator";
+import { Tiles } from "@/renderers/tiles/tiles";
 import { ViewportLayers, type ViewportRenderContext } from "@/renderers/viewport/viewport-renderer";
 import { escapeHtml } from "@/utils/stringUtils";
 
@@ -20,6 +21,8 @@ interface IconGroup {
 
 function reconcileBurgIcons({ root, bounds }: ViewportRenderContext): void {
   if (!Layers.isOn("burgIcons")) return;
+  const icons = root === document && document.getElementById("icons");
+  if (icons) Tiles.anchor(icons); // a layer of their own on screen, see the stylesheet
 
   const burgsByGroup = new Map<string, Burg[]>();
   for (const burg of pack.burgs) {

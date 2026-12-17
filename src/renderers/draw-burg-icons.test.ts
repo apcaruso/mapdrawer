@@ -244,3 +244,23 @@ test("an icon changed from outside is drawn anew, and so is one whose burg moved
   expect(document.querySelectorAll("#burgIcons use")).toHaveLength(1);
   expect(document.getElementById("burg1")!.getAttribute("y")).toBe("20");
 });
+
+test("on screen the icons start with one element as large as the tiles, left out of a copy for a file", () => {
+  Object.assign(options.map.graph, { width: 1000, height: 600 });
+  drawBurgIcons();
+  drawBurgIcons();
+  const anchors = document.querySelectorAll("#icons > rect.tiles");
+  expect(anchors).toHaveLength(1);
+  expect(document.getElementById("icons")!.firstElementChild).toBe(anchors[0]);
+  expect(["x", "y", "width", "height"].map(name => anchors[0].getAttribute(name))).toEqual([
+    "-1",
+    "-1",
+    "1026",
+    "1026"
+  ]);
+
+  const clone = document.getElementById("map")!.cloneNode(true) as SVGSVGElement;
+  ViewportLayers.renderTo(clone);
+  expect(clone.querySelector(".tiles")).toBeNull();
+  expect(clone.querySelector("#burg1")).not.toBeNull();
+});

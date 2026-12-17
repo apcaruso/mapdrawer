@@ -1106,7 +1106,7 @@ sfumati.
 **Limiti noti.**
 - **Ogni gruppo di tasselli mostrato fa ancora ridisegnare la vista.** Dove compare un tassello fine il livello
   di base va nascosto, e il ritaglio che lo fa copre tutta la mappa: cambiarlo ridisegna tutto. Ora succede una
-  volta per tratto di anticipo, non a ogni arrivo. Il rimedio è un ritaglio per cella.
+  volta per tratto di anticipo, non a ogni arrivo. *Risolto nella sezione seguente.*
 - **Troppi tasselli per cella.** Ogni gruppo ha i suoi: 13 immagini per cella sulla politica. Confini, strade e
   costa stanno uno sopra l'altro senza nulla in mezzo, e potrebbero stare nello stesso tassello: 7 immagini
   diventerebbero 1. È il passo che dovrebbe far guadagnare lo spostamento.
@@ -1116,6 +1116,99 @@ sfumati.
   degli altri.
 - **Difetto trovato e non corretto.** Scrivere lo stile delle etichette da zoomati riporta le etichette alla
   grandezza di scala 1 fino allo zoom successivo. Non dipende da questo lavoro.
+
+### Cosa fa lo Step 10, Fase 2: uno spostamento che non ridisegna la vista
+
+**Il problema.** Uno spostamento aveva due o tre pause da 270 a 460 ms: a ogni gruppo di tasselli mostrato
+(190–290 ms) e a ogni aggiornamento degli elementi della vista (260–340 ms). In ognuna il browser ridisegnava
+tutta la mappa in vista: 35 piastrelle da 7 a 14 ms l'una, per pochi elementi cambiati.
+
+**Le cause**, lette nel codice di Chromium (`cc/base/invalidation_region.cc`, `pending_layer.cc`) e confermate
+con prove:
+- **Il ritaglio.** Il livello di base era nascosto sotto i tasselli fini da un ritaglio grande quanto la mappa.
+  Cambiare un ritaglio fa ridisegnare tutto ciò che copre.
+- **Più di 256 cambi in un fotogramma.** Per ogni livello il browser tiene al massimo 256 rettangoli da
+  ridisegnare; oltre, ridisegna il riquadro che li contiene tutti, cioè la vista. Un aggiornamento con anticipo
+  ne faceva circa 270 nel livello della mappa: 125 pezzi di tassello nuovi, 29 tolti, 116 icone di città. Provato
+  limitando i pezzi nuovi: fino a 100 le piastrelle ridisegnate sono 11, da 115 in su sono 35.
+- **Un pezzo lontano dagli altri diventa un livello a sé.** Il browser unisce in un livello solo i pezzi vicini.
+  Un tassello che compare lontano dal resto diventa un livello, e tutto ciò che gli sta sopra lo segue: a scala 3,
+  dopo uno spostamento, i livelli erano 42 invece di 7.
+
+**Rimedi.**
+- **Nessun ritaglio** (`tiles.ts`, `tile-grid.ts`). Di ogni tassello si mostra ciò che i livelli sopra lasciano
+  in vista: l'immagine intera, oppure i suoi pezzi attorno al riquadro coperto (`getSeen`). Vale anche per il
+  livello di base.
+- **Un livello copre per riquadri completi** (`getCover`). Ciò che un livello nasconde è il più grande riquadro
+  di tasselli tutti mostrati, uno solo. Un tassello fuori dal riquadro aspetta nascosto che la sua riga o la sua
+  colonna sia completa. Così attorno a un riquadro i pezzi sono al più quattro per tassello di sotto, e non uno
+  per cella vuota.
+- **Due elementi grandi quanto tutti i tasselli** in ogni gruppo (`place`), senza riempimento: tengono i tasselli
+  del gruppo nello stesso livello del browser, dovunque compaiano. Sono grandi quanto la griglia del livello di
+  base, che sporge oltre i bordi della mappa.
+- **Le icone delle città in un livello loro** (`index.css`, `Tiles.anchor`). Entrano ed escono a centinaia, e a
+  zoom basso sono tutte quelle della vista. Nel loro livello ridisegnarle costa poco, in quello della mappa fa
+  superare il limite. Anche lì un elemento grande quanto i tasselli le tiene insieme: senza, erano 44 livelli.
+
+**Come cambia l'aspetto.** A riposo nulla. Mentre i tasselli di un livello nuovo arrivano, compaiono a riquadri
+che crescono per righe e colonne intere, non uno alla volta.
+
+**Misure** (stessi gesti di prima, zoom fluido; 2 prove per lo spostamento, da 10 a 11 per lo zoom, alternate
+tra il codice di prima e questo):
+
+| | Prima | Dopo |
+|---|---|---|
+| Spostamento, politica: intervallo più lungo | 270–462 ms | 75–77 ms |
+| Spostamento, politica: rasterizzazione | 1,4–2,0 s | 0,24 s |
+| Spostamento, politica: fotogrammi mostrati | 59–61 | 63 |
+| Spostamento, fisica: intervallo più lungo | 306–353 ms | 63–74 ms |
+| Spostamento, fisica: rasterizzazione | 1,3–1,6 s | 0,17–0,21 s |
+| Spostamento, fisica: fotogrammi mostrati | 54–57 | 62–63 |
+| Zoom avanti, politica: rasterizzazione | 2,0–3,4 s | 1,6–2,9 s |
+| Zoom avanti, politica: attesa più lunga | 239–305 ms | 224–360 ms |
+| Zoom indietro, politica: rasterizzazione | 3,7–5,3 s | 3,4–6,0 s |
+| Zoom indietro, politica: attesa più lunga | 204–415 ms, a metà 283 | 295–520 ms, a metà 410 |
+
+- **Lo spostamento mostra un fotogramma per ogni movimento del puntatore** (63 è il tetto della prova), con
+  intervalli di 33 ms a metà e 35–40 al novantesimo percentile. Il livello della mappa ridisegna 33 piastrelle in
+  tutto il gesto, contro 35 a ogni pausa di prima.
+- **Trascinamento lento di 100 pixel, un aggiornamento solo** (politica): l'attesa più lunga passa da 267–330 a
+  44–45 ms a scala 4. A scala 3 è di 118 ms (231 senza il livello delle icone), a scala 8 di 52 ms.
+- **Lo zoom avanti tiene il ritmo e disegna meno.** In volo arriva allo schermo un'immagine nuova per ogni scatto
+  di rotella, prima e dopo (57–58 e 59 nel gesto). I fotogrammi contati scendono da 85–91 a 73–85: quelli in più
+  erano la stessa immagine mostrata di nuovo mentre il browser finiva di ridisegnare la vista dopo un
+  atterraggio, cosa che ora finisce prima (370 ms di rasterizzazione dopo il primo atterraggio, contro 680).
+- **Lo zoom indietro ha la pausa più lunga più spesso sui 400 ms che sui 300**, a lavoro totale uguale. La pausa
+  è lunga quando un atterraggio in volo capita mentre i worker dipingono i tasselli di un livello intermedio: con
+  4 processori il browser disegna la vista a metà velocità (20 ms a piastrella invece di 10). Che un livello
+  intermedio sia chiesto in volo lo decide una corsa tra il timer di `followScale` e gli scatti della rotella, nel
+  codice di prima come in questo: in una prova i worker dipingono da 70 a 120 tasselli durante il gesto, in
+  un'altra nessuno. Questo lavoro sposta i tempi, e il caso lento capita più spesso.
+
+**Verifiche** (50k celle, tasselli accesi).
+- Tasselli contro forme, stessa vista, a scala 1, 3, 4 e 12, a riposo e dopo uno spostamento: da 495 a 2.337
+  pixel su 1,3 milioni oltre 64 livelli su 255, sparsi lungo i bordi. Nessuna cella vuota o doppia.
+- Zoom con i worker rallentati di 250 ms (4→8, 8→4, 4→2,2, 2,2→4): nelle immagini prese mentre i livelli si
+  scambiano, il riquadro peggiore di 12.000 pixel differisce da quello finale in 516. Nessuna area vuota o doppia.
+- Livelli del browser dopo uno spostamento, a scala 3 e 4: 7, come a riposo.
+- Icone delle città dopo uno zoom animato avanti e indietro: nitide, uguali a quelle disegnate da ferme.
+- Zoom, volo, cambi di stile, editor dell'altimetria, mappa nuova, salvataggio e caricamento, tasselli spenti,
+  fiumi e strade negli editor: nessun errore, e i cambi di stile tornano identici pixel per pixel. Salvataggio
+  `.map` e copia per l'esportazione: senza tasselli né elementi del motore.
+- Test nuovi in `tile-grid.test.ts` e `draw-burg-icons.test.ts`.
+
+**Limiti noti.**
+- **Il limite di 256 resta, per fotogramma.** I gruppi a tasselli sono 10 sulla politica: una riga e una colonna
+  nuove nello stesso fotogramma arrivano a circa 200 cambi. Un tassello solo per confini, strade e costa (7
+  gruppi in 1) allontana il limite, ed è il passo successivo.
+- **I tasselli chiesti durante uno zoom in volo dipendono dal caso** (vedi le misure): a volte i worker dipingono
+  un livello intermedio mentre il browser disegna un atterraggio, a volte no. Va deciso e reso fisso: seguire il
+  volo a intervalli regolari, con meno worker finché dura.
+- **Restano pause di 65–80 ms agli aggiornamenti**, lavoro del thread principale: i segnalini sono ancora
+  riscritti tutti ogni volta.
+- **Il livello di etichette e segnalini** cambia riquadro a ogni aggiornamento ed è ridisegnato intero. Costa
+  poco (piastrelle da 0,2 ms).
+- **Nessuna misura con una GPU.**
 
 ### Misure dopo lo Step 1
 
