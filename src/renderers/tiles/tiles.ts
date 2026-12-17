@@ -138,7 +138,7 @@ let settleFrame = 0;
 let swapTimer = 0;
 let lastSwap = 0;
 let isSwapHeld = false; // ready tiles wait for a zoom in flight to land
-let loading = 0; // images on their way in
+const loading = new Set<SVGImageElement>(); // images on their way in
 let broken = false; // the workers failed: every layer is drawn as shapes from then on
 let drawnOn: boolean | null = null; // whether tiles were on at the last draw
 
@@ -713,7 +713,18 @@ function receive(entry: PoolWorker, { job, url, error }: TileReply): void {
 const isLive = (surface: Surface, tile: TileState): boolean =>
   surfaces.get(surface.id) === surface && surface.tiles.get(tile.key) === tile;
 
-/** load a painted tile, out of sight: it is shown with the others that are ready, in one go */
+// Whether an image loads before it is in the page: tried once, and until it does the tiles load in the page. Each
+// image added there has the browser work out the layer of the map again, in a frame of its own, though it is not seen
+let loadsOffPage: boolean | null = null;
+const TRIAL_IMAGE = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
+
+function tryOffPage(): void {
+  loadsOffPage = false;
+  const trial = createSvg<SVGImageElement>("image", { href: TRIAL_IMAGE });
+  trial.addEventListener("load", () => (loadsOffPage = true), { once: true });
+}
+
+/** load a painted tile, off the page where that works: it enters and is shown with the others that are ready */
 function present(surface: Surface, tile: TileState, url: string | null, version: number): void {
   const setReady = (image: SVGImageElement | null, url: string) => {
     if (tile.ready) discardImage(tile.ready);
@@ -721,6 +732,7 @@ function present(surface: Surface, tile: TileState, url: string | null, version:
     scheduleSwap();
   };
   if (!url) return void setReady(null, "");
+  if (loadsOffPage === null) tryOffPage();
 
   const density = getDensity(tile.level);
   const image = createSvg<SVGImageElement>("image", {
@@ -733,7 +745,7 @@ function present(surface: Surface, tile: TileState, url: string | null, version:
     visibility: "hidden"
   });
   const finish = (loaded: boolean) => {
-    loading--;
+    loading.delete(image);
     const isCurrent = isLive(surface, tile) && tile.pending === version; // not repainted or dropped while it loaded
     if (isCurrent && loaded) return setReady(image, url);
     discardImage({ image, url });
@@ -742,8 +754,8 @@ function present(surface: Surface, tile: TileState, url: string | null, version:
   };
   image.addEventListener("load", () => finish(true), { once: true });
   image.addEventListener("error", () => finish(false), { once: true });
-  loading++;
-  surface.container.append(image);
+  loading.add(image);
+  if (!loadsOffPage) surface.container.append(image);
 }
 
 function discardImage({ image, url }: { image: SVGImageElement | null; url: string }): void {
@@ -752,7 +764,7 @@ function discardImage({ image, url }: { image: SVGImageElement | null; url: stri
 }
 
 /** whether tiles are on their way */
-const isBusy = (): boolean => loading > 0 || (pool?.some(entry => entry.job) ?? false);
+const isBusy = (): boolean => loading.size > 0 || (pool?.some(entry => entry.job) ?? false);
 
 /** show the ready tiles: at once when nothing else is on its way, otherwise a batch at a time */
 function scheduleSwap(): void {
@@ -791,6 +803,7 @@ function showReady(): void {
       if (!tile.ready) continue;
       const { image, url, version } = tile.ready;
       discardImage(tile);
+      if (image && !image.isConnected) surface.container.append(image);
       Object.assign(tile, { image, url, shown: version, ready: null }); // made visible where it shows, by arrange
       if (tile.pending === version) tile.pending = -1;
     }

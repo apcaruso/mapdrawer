@@ -1379,10 +1379,59 @@ che il browser non applica più.
 - **Un gruppo di laghi con le increspature** resta a forme e riporta la maschera sul layer.
 - **I gruppi di laghi non condividono i tasselli**: ognuno porta la sua maschera.
 - **Dopo un cambio di gruppo di un lago** i tasselli seguono in 0,3–0,5 s.
-- **Lo spostamento costa di più al thread principale**, come nelle misure. Rimedi da provare: un insieme di
-  tasselli solo per i gruppi di laghi, e meno scambi di tasselli per fotogramma durante il gesto.
+- **Lo spostamento costa di più al thread principale**, come nelle misure. *Fatto nella sezione seguente: ora
+  costa meno di prima di questo passo.*
 - **Le opacità dei gruppi** costano ancora 13–25 ms a ridisegno: si possono dipingere nei tasselli.
 - **Ai livelli profondi** il margine per l'ombra cresce con lo zoom: va limitato prima della Fase 3.
+- **Nessuna misura con una GPU.**
+
+### Cosa fa lo Step 10, Fase 2: tasselli caricati fuori dalla pagina
+
+**Il problema.** Con ghiacci, laghi e stati a tasselli lo spostamento faceva lavorare il thread principale il
+15–20% in più. Contati i cambi della pagina durante il gesto: ogni gruppo ne fa pochi e uguali (11 immagini, 5
+pezzi), ma i fotogrammi toccati erano 35 invece di 19. Ogni tassello dipinto entrava nella pagina appena
+arrivato, nascosto, per essere caricato. A ogni elemento aggiunto il browser ricalcola i livelli della mappa,
+anche se l'elemento non si vede.
+
+**Rimedio** (`present` e `showReady` in `tiles.ts`). L'immagine si carica prima di entrare nella pagina, ed
+entra con le altre pronte nello stesso fotogramma in cui diventa visibile. Che un'immagine SVG si carichi fuori
+dalla pagina è provato una volta, al primo tassello, con un'immagine di un pixel (`tryOffPage`): finché la
+prova non riesce, e in un browser dove non riesce, i tasselli si caricano nella pagina come prima.
+
+**Come cambia l'aspetto.** Nulla. A riposo la stessa immagine dell'ultimo commit a scala 1, 3, 4 e 12: al più
+126 pixel diversi, entro 8 livelli su 255. Prova a parte: un'immagine caricata fuori dalla pagina e messa al
+posto di un'altra compare nel fotogramma successivo, 13 fotogrammi su 13 senza vuoti.
+
+**Misure** (politica dove non è detto altro, zoom fluido; 7 prove per lo zoom e 3 per lo spostamento, alternate
+tra l'ultimo commit e questo codice):
+
+| | Prima | Dopo |
+|---|---|---|
+| Spostamento: fotogrammi in cui i tasselli cambiano la pagina | 35 | 2 |
+| Spostamento: lavoro del thread principale per i fotogrammi | 669–849 ms | 456–522 ms |
+| Spostamento: di cui ricalcolo dei livelli del browser | 199–261 ms | 35–38 ms |
+| Spostamento, fisica: lavoro del thread principale per i fotogrammi | 705–922 ms | 502–513 ms |
+| Spostamento: fotogrammi mostrati | 63–64 | 62–63 |
+| Spostamento: rasterizzazione | 170–189 ms | 207–226 ms |
+| Zoom avanti: lavoro del thread principale per i fotogrammi | 700–1035 ms, a metà 955 | 549–702 ms, a metà 665 |
+| Zoom indietro: lavoro del thread principale per i fotogrammi | 1,2–1,7 s, a metà 1,56 | 1,0–1,5 s, a metà 1,22 |
+| Zoom avanti: attesa al primo atterraggio | 88–198 ms, a metà 123 | 97–221 ms, a metà 124 |
+| Zoom avanti: attesa all'ultimo atterraggio | 181–277 ms, a metà 215 | 199–306 ms, a metà 245 |
+| Zoom indietro: attese agli atterraggi | 113–297 ms, a metà 177 | 122–304 ms, a metà 160 |
+| Zoom indietro: pausa più lunga fra due immagini nuove | 198–260 ms | 182–239 ms |
+
+- **Lo spostamento ora costa meno di prima dei ghiacci, laghi e stati a tasselli**, quando era a 614–625 ms.
+- **L'ultimo atterraggio dello zoom avanti** è più lungo di 30 ms a metà, dentro la dispersione delle prove. Lì
+  le immagini del livello finale entrano tutte nello stesso fotogramma.
+
+**Verifiche** (50k celle, tasselli accesi). Zoom con i worker rallentati su fisica e politica: riquadro
+peggiore 516 e 155 pixel su 12.000, come prima, nessuna area vuota. Tasselli contro forme a riposo e dopo uno
+spostamento: gli stessi numeri di prima. Le prove di tasselli, linee, fiumi, strade, ghiacci, laghi, stati ed
+esportazione: nessun errore.
+
+**Limiti noti.**
+- **Provato su Chromium.** In un browser che non carica un'immagine SVG fuori dalla pagina resta il modo di
+  prima, senza guadagno.
 - **Nessuna misura con una GPU.**
 
 ### Misure dopo lo Step 1
