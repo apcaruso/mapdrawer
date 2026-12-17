@@ -101,7 +101,7 @@ export const TILED_LAYERS: LayerId[] = [
 const TILE_MARKS = ["data-tiles", "data-tiles-hit"]; // what a group shown as tiles is told by
 const BASE_LEVEL = 0;
 const SCALE_SETTLE_MS = 80; // a zoom in flight crosses levels faster than their tiles can be painted:
-const FLIGHT_REFRESH_MS = 400; // it is followed now and then, and for good once it holds still
+const FLIGHT_REFRESH_MS = 400; // it is followed now and then, see update, and for good once it holds still
 const SWAP_INTERVAL_MS = 150; // tiles are shown in batches: each batch repaints the map once
 const EVERYWHERE = "everywhere";
 type Change = Box | typeof EVERYWHERE | null;
@@ -116,6 +116,7 @@ let viewLevel = -1; // the level the view asks for
 let viewScale = -1;
 let isStill = false; // the scale of the view has stopped moving
 let followedAt = 0; // when the tiles last took up the view
+let followedLevel = BASE_LEVEL; // and at which level
 let settleTimer = 0;
 let settleFrame = 0;
 let swapTimer = 0;
@@ -380,7 +381,6 @@ function discard(surface: Surface, tile: TileState): void {
 /** Whether the scale holds still: for a moment and through the frame after it, as a slow frame outlasts the moment */
 function followScale(scale: number): boolean {
   if (scale === viewScale) return isStill;
-  if (isStill) followedAt = performance.now(); // a flight starts: it is followed once it has lasted a while
   [viewScale, isStill] = [scale, false];
   clearTimeout(settleTimer);
   cancelAnimationFrame(settleFrame);
@@ -401,9 +401,12 @@ function update(): void {
   const map: MapSize = { width: options.map.graph.width, height: options.map.graph.height };
   const everywhere = { x0: 0, y0: 0, x1: map.width, y1: map.height };
 
-  const isFollowing = followScale(bounds.scale) || performance.now() - followedAt > FLIGHT_REFRESH_MS;
-  if (isFollowing) followedAt = performance.now();
   viewLevel = getLevel(bounds.scale, window.devicePixelRatio || 1);
+  // a flight is followed where the map is drawn anyway, not while it is a picture, and toward finer levels alone:
+  // workers that paint take the processors from the browser as it draws, and a coarser level adds nothing to see
+  const isDue = !isMapPictured() && viewLevel >= followedLevel && performance.now() - followedAt > FLIGHT_REFRESH_MS;
+  const isFollowing = followScale(bounds.scale) || isDue;
+  if (isFollowing) [followedAt, followedLevel] = [performance.now(), viewLevel];
 
   for (const surface of [...surfaces.values()]) {
     if (!surface.container.isConnected) {
@@ -429,11 +432,13 @@ function update(): void {
       surface.tiles.set(key, { ...state, image: null, url: "", ready: null });
     }
 
-    // tiles of another zoom stay until the ones of this zoom are all there; the ones of this zoom, while they are near
+    // tiles of another zoom stay until the ones of this zoom are all there, the painted ones a landing has yet to
+    // show among them; the ones of this zoom, while they are near
     const isComplete = isFollowing && [...wanted.keys()].every(key => surface.tiles.get(key)!.shown >= 0);
     for (const tile of [...surface.tiles.values()]) {
       if (wanted.has(tile.key)) continue;
-      const isKept = tile.level === level ? intersects(tile.box, near) : !isComplete && tile.shown >= 0;
+      const isPainted = tile.shown >= 0 || tile.ready !== null;
+      const isKept = tile.level === level ? intersects(tile.box, near) : !isComplete && isPainted;
       if (!isKept) discard(surface, tile);
     }
     arrange(surface);

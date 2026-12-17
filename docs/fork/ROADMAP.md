@@ -1178,12 +1178,22 @@ tra il codice di prima e questo):
   di rotella, prima e dopo (57–58 e 59 nel gesto). I fotogrammi contati scendono da 85–91 a 73–85: quelli in più
   erano la stessa immagine mostrata di nuovo mentre il browser finiva di ridisegnare la vista dopo un
   atterraggio, cosa che ora finisce prima (370 ms di rasterizzazione dopo il primo atterraggio, contro 680).
-- **Lo zoom indietro ha la pausa più lunga più spesso sui 400 ms che sui 300**, a lavoro totale uguale. La pausa
-  è lunga quando un atterraggio in volo capita mentre i worker dipingono i tasselli di un livello intermedio: con
-  4 processori il browser disegna la vista a metà velocità (20 ms a piastrella invece di 10). Che un livello
-  intermedio sia chiesto in volo lo decide una corsa tra il timer di `followScale` e gli scatti della rotella, nel
-  codice di prima come in questo: in una prova i worker dipingono da 70 a 120 tasselli durante il gesto, in
-  un'altra nessuno. Questo lavoro sposta i tempi, e il caso lento capita più spesso.
+- **Lo zoom indietro ha la pausa più lunga più spesso sui 400 ms che sui 300** nelle prove alternate, a lavoro
+  totale uguale; in quattro prove successive sullo stesso codice è stata di 245–373 ms. La pausa è lunga quando
+  un atterraggio in volo capita mentre i worker dipingono un livello intermedio: con 4 processori il browser
+  disegna la vista a metà velocità (20 ms a piastrella invece di 10). Che un livello sia chiesto in volo dipende
+  dal caso, nel codice di prima come in questo: 80 ms senza scatti di rotella valgono come zoom fermo, e sotto
+  carico gli scatti arrivano alla pagina a gruppi, con vuoti più lunghi. In una prova i worker dipingono da 70 a
+  225 tasselli durante il gesto, in un'altra 10.
+- **Corretti insieme due difetti dei tasselli in volo** (`update` in `tiles.ts`). I 400 ms previsti per seguire
+  un volo lungo non scattavano: ogni controllo dello zoom fermo li azzerava. E i tasselli dipinti durante un
+  volo, che aspettano un atterraggio per comparire, erano buttati se il livello cambiava prima: lavoro perso.
+  Ora a un atterraggio in volo i tasselli sono chiesti per il livello della vista, se non è più grossolano di
+  quello chiesto prima e sono passati 400 ms, e quelli già dipinti restano finché il livello nuovo non è
+  completo. Nello zoom avanti di prova, da scala 1 a 10, all'arrivo si vedono subito i 12 tasselli del livello
+  intermedio, e quello finale è completo dopo 750 ms. Prima dipendeva dal caso se il livello intermedio fosse
+  chiesto in volo (2 prove su 3) e se facesse in tempo a comparire. Attese agli atterraggi, 3 prove alternate:
+  al primo 165–172 ms contro 166–256, all'ultimo 278–315 contro 234–293. Lo zoom indietro resta com'era.
 
 **Verifiche** (50k celle, tasselli accesi).
 - Tasselli contro forme, stessa vista, a scala 1, 3, 4 e 12, a riposo e dopo uno spostamento: da 495 a 2.337
@@ -1201,9 +1211,9 @@ tra il codice di prima e questo):
 - **Il limite di 256 resta, per fotogramma.** I gruppi a tasselli sono 10 sulla politica: una riga e una colonna
   nuove nello stesso fotogramma arrivano a circa 200 cambi. Un tassello solo per confini, strade e costa (7
   gruppi in 1) allontana il limite, ed è il passo successivo.
-- **I tasselli chiesti durante uno zoom in volo dipendono dal caso** (vedi le misure): a volte i worker dipingono
-  un livello intermedio mentre il browser disegna un atterraggio, a volte no. Va deciso e reso fisso: seguire il
-  volo a intervalli regolari, con meno worker finché dura.
+- **I worker che dipingono rallentano il browser che disegna**, dove i processori sono pochi: un atterraggio
+  che capita mentre arrivano tasselli dura fino al doppio. Succede alla fine di ogni zoom, e in volo quando la
+  rotella fa una pausa oltre gli 80 ms. Il rimedio è avere meno da dipingere: un tassello solo per i layer vicini.
 - **Restano pause di 65–80 ms agli aggiornamenti**, lavoro del thread principale: i segnalini sono ancora
   riscritti tutti ogni volta.
 - **Il livello di etichette e segnalini** cambia riquadro a ogni aggiornamento ed è ridisegnato intero. Costa
