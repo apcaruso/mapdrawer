@@ -24,7 +24,7 @@ describe("getLevel", () => {
     expect(getLevel(1.1, 1)).toBe(0);
     expect(getLevel(1.2, 1)).toBe(1);
     expect(getLevel(0.3, 1)).toBe(0);
-    expect(getLevel(1e9, 1)).toBe(10);
+    expect(getLevel(1e9, 1)).toBe(14);
     expect(getLevel(Number.NaN, 1)).toBe(0);
   });
 });

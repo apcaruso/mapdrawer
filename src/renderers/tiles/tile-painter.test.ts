@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { Frame } from "./local-path";
 import { type Box, intersects } from "./path-geometry";
-import { type Canvas2D, type Outline, type PaintOp, paintTile, TILE_PIXELS } from "./tile-painter";
+import { type Canvas2D, type IconOp, type Outline, type PaintOp, paintTile, shrink, TILE_PIXELS } from "./tile-painter";
 
 const map = { width: 1024, height: 512 };
 const tile = { level: 1, column: 1, row: 0 }; // 256..512 across, 0..256 down
@@ -72,7 +73,7 @@ function createPainter(shapes: Record<string, Record<string, Box>>) {
       },
       getOutlines: (shape: string): Outline[] =>
         Object.entries(shapes[shape] ?? {}).map(([name, box]) => ({ box, path: asPath({ names: [name] }) })),
-      paintIcons: (_: Canvas2D, icons: string, box: Box, density: number) => {
+      paintIcons: (_: Canvas2D, { icons }: IconOp, box: Box, density: number) => {
         log.push(`icons of ${icons} in ${box.x0} ${box.y0} ${box.x1} ${box.y1} at ${density}`);
         return icons in shapes;
       },
@@ -80,7 +81,11 @@ function createPainter(shapes: Record<string, Record<string, Box>>) {
         const names = Object.keys(shapes[shape] ?? {}).filter(name => intersects(shapes[shape][name], box));
         log.push(`line of ${shape} in ${box.x0} ${box.y0} ${box.x1} ${box.y1}${isDashed ? " dashed" : ""}`);
         return names.length ? asPath({ names }) : null;
-      }
+      },
+      getLocalArea: (shape: string, _: Box, { x, y, density }: Frame) =>
+        shape in shapes ? asPath({ names: [`${shape} from ${x} ${y} at ${density}`] }) : null,
+      getLocalLine: (shape: string, _: Box, { density }: Frame, dash: number[]) =>
+        shape in shapes ? asPath({ names: [`${shape} at ${density} dashed ${dash.join(" ")}`] }) : null
     }
   };
 }
@@ -275,5 +280,50 @@ describe("paintTile", () => {
     const ops: PaintOp[] = [{ shape: "ice", fill: "#eef" }, { shadow: { blur: 1, dx: 2, dy: 3 } }];
     expect(paintTile(ops, tile, map, painter)).toBeNull();
     expect(log.filter(line => line.includes("new"))).toHaveLength(1);
+  });
+});
+
+describe("a tile deep in the map", () => {
+  const deep = { level: 7, column: 5, row: 2 }; // 20..24 across, 8..12 down
+
+  it("is painted in its own pixels", () => {
+    const { painter, log } = createPainter({ land: { near } });
+    const ops: PaintOp[] = [
+      { shape: "land", fill: "#eee", dx: 1 },
+      { shape: "land", stroke: "#111", width: 2, dash: [1, 2] }
+    ];
+    expect(paintTile(ops, deep, map, painter)).not.toBeNull();
+    const corner = `${20 - 1 / 128} ${8 - 1 / 128}`;
+    expect(log).toEqual([
+      `1: new ${TILE_PIXELS}`,
+      "1: aim 1 0 0 1 0 0",
+      "1: move 128 0",
+      `1: fill land from ${corner} at 128 #eee 1 source-over`,
+      "1: move -128 0",
+      "1: dash ",
+      "1: line land at 128 dashed 1 2 #111 256 butt miter 4 1 source-over"
+    ]);
+  });
+});
+
+describe("shrink", () => {
+  it("makes smaller what has a size of its own, and leaves the land as it is", () => {
+    const ops: PaintOp[] = [
+      { shape: "land", fill: "#eee" },
+      { shape: "land", fill: "#ddd", dx: 2, dy: 4 },
+      { shape: "land", stroke: "#111", width: 2, dash: [4, 2] },
+      { icons: "relief" },
+      { shadow: { blur: 1, dx: 2, dy: 0 } },
+      { mask: [{ shape: "land", fill: "#fff" }] }
+    ];
+    expect(shrink(ops, 0.5)).toEqual([
+      ops[0],
+      { shape: "land", fill: "#ddd", dx: 1, dy: 2 },
+      { shape: "land", stroke: "#111", width: 1, dash: [2, 1] },
+      { icons: "relief", hold: 0.5 },
+      { shadow: { blur: 0.5, dx: 1, dy: 0 } },
+      ops[5]
+    ]);
+    expect(shrink(ops, 1)).toBe(ops);
   });
 });

@@ -12,11 +12,13 @@ import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
 import { rn } from "@/utils/numberUtils";
 import {
   applyZoomBehavior,
+  copyMap,
   landZoom,
   markMapMoving,
   setMapZoom,
   setTranslateExtent,
   setZoomExtent,
+  writePan,
   zoomTo
 } from "./zoom";
 
@@ -56,12 +58,60 @@ beforeEach(() => {
   applyZoomBehavior();
 });
 
+/** The transform of the map, on it or on the group around it */
+function readTransform(): string | null {
+  const viewbox = document.getElementById("viewbox")!;
+  const transforms = [viewbox.parentElement!, viewbox].map(group => group.getAttribute("transform")).filter(Boolean);
+  return transforms.join(" ") || null;
+}
+
+describe("writePan", () => {
+  const readNumbers = (transform: string) => transform.match(/-?[\d.]+/g)!.map(Number);
+
+  it("writes a long way as two a browser reads exactly in 24 bits", () => {
+    const [x, y] = [-3482917.3125, 1204.5];
+    const [farX, farY, nearX, nearY] = readNumbers(writePan({ x, y }));
+    expect([farX + nearX, farY + nearY]).toEqual([x, y]);
+    for (const number of [farX, nearX]) expect(Math.fround(number)).toBe(number);
+    expect(Math.fround(x)).not.toBe(x); // what it would read in one
+  });
+
+  it("leaves a short way as it is", () => {
+    expect(writePan({ x: -100.5, y: 30 })).toBe("translate(-100.5 30)");
+  });
+});
+
 describe("programmatic zoom", () => {
   it("updates the viewport when a hotkey sets the scale", () => {
     setMapZoom(4);
 
     expect(viewport.scale).toBe(4);
-    expect(document.getElementById("viewbox")!.getAttribute("transform")).toBe("translate(-1500 -900) scale(4)");
+    expect(readTransform()).toBe("translate(-1500 -900) scale(4)");
+  });
+});
+
+describe("copyMap", () => {
+  it("has the pan and the scale of the map in one group, as files have them", () => {
+    setZoomExtent(1, 100);
+    setMapZoom(100);
+    const pan = document.querySelector("#map > #mapPan[data-deep]")!;
+    expect(pan.getAttribute("transform")).toBe("translate(-49500 -29700)");
+    expect(pan.querySelector(":scope > #viewbox")!.getAttribute("transform")).toBe("scale(100)");
+
+    const copy = copyMap();
+    expect(copy.querySelector("#mapPan")).toBeNull();
+    const transform = copy.querySelector(":scope > #viewbox")!.getAttribute("transform");
+    expect(transform).toBe("translate(-49500 -29700) scale(100)");
+  });
+
+  it("has the group around the map do both further up", () => {
+    setMapZoom(4);
+    expect(document.getElementById("mapPan")!.getAttribute("transform")).toBe("translate(-1500 -900) scale(4)");
+    expect(document.getElementById("viewbox")!.hasAttribute("transform")).toBe(false);
+  });
+
+  it("copies a map never moved as it is", () => {
+    expect(copyMap().outerHTML).toBe(document.getElementById("map")!.outerHTML);
   });
 });
 
@@ -162,11 +212,23 @@ describe("smooth zoom", () => {
     vi.useRealTimers();
   });
 
+  it("goes twice as far for a turn of the wheel deep in the map", () => {
+    setZoomExtent(1, 1000);
+    setMapZoom(10);
+    wheel(-500);
+    expect(viewport.scale).toBeCloseTo(20);
+    endGesture();
+
+    setMapZoom(40);
+    wheel(-500);
+    expect(viewport.scale).toBeCloseTo(160);
+  });
+
   it("scales the map on screen while the zoom is in flight, and draws it on landing", () => {
     wheel(-500); // twice as close, about the pointer
     runFrame();
 
-    expect(el("viewbox").getAttribute("transform")).toBeNull();
+    expect(readTransform()).toBeNull();
     expect(el("map").style.transform).toBe("translate(-500px, -300px) scale(2)");
     expect(isMapPictured()).toBe(true);
     expect(ViewportLayers.schedule).not.toHaveBeenCalled();
@@ -175,7 +237,7 @@ describe("smooth zoom", () => {
     endGesture();
     runFrame();
 
-    expect(el("viewbox").getAttribute("transform")).toBe("translate(-500 -300) scale(2)");
+    expect(readTransform()).toBe("translate(-500 -300) scale(2)");
     expect(el("map").hasAttribute("style")).toBe(false);
     expect(isMapPictured()).toBe(false);
     expect(ViewportLayers.renderNow).toHaveBeenCalledTimes(1);
@@ -186,7 +248,7 @@ describe("smooth zoom", () => {
     wheel(-500);
     runFrame();
 
-    expect(el("viewbox").getAttribute("transform")).toBe("translate(-500 -300) scale(2)");
+    expect(readTransform()).toBe("translate(-500 -300) scale(2)");
     expect(el("map").style.transform).toBe("translate(-500px, -300px) scale(2)");
   });
 
@@ -234,7 +296,7 @@ describe("smooth zoom", () => {
 
     const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36");
     markMapMoving();
-    expect(animate.mock.contexts.map(target => (target as Element).id)).toEqual(["map", "viewbox"]);
+    expect(animate.mock.contexts.map(target => (target as Element).id)).toEqual(["map", "mapPan"]);
     expect(animate).toHaveBeenLastCalledWith(
       { transform: ["none", "none"] },
       { duration: 1000, iterations: Infinity, composite: "add" }
@@ -269,7 +331,7 @@ describe("smooth zoom", () => {
     setMapZoom(3);
 
     expect(isMapPictured()).toBe(false);
-    expect(el("viewbox").getAttribute("transform")).toBe("translate(-1000 -600) scale(3)");
+    expect(readTransform()).toBe("translate(-1000 -600) scale(3)");
     expect(ViewportLayers.renderNow).toHaveBeenCalledTimes(1);
   });
 
@@ -277,7 +339,7 @@ describe("smooth zoom", () => {
     wheel(-1100); // 4.6 times as close
     runFrame();
 
-    expect(el("viewbox").getAttribute("transform")).toContain("scale(4.59");
+    expect(readTransform()).toContain("scale(4.59");
     expect(el("map").style.transform).toBe("");
     expect(isMapPictured()).toBe(false);
   });
@@ -291,7 +353,7 @@ describe("smooth zoom", () => {
     wheel(400);
     runFrame();
     expect(isMapPictured()).toBe(false);
-    expect(el("viewbox").getAttribute("transform")).toContain("scale(2.63");
+    expect(readTransform()).toContain("scale(2.63");
   });
 
   it("draws every step when the map window does not cover the browser window: the picture would spill out", () => {
@@ -301,13 +363,13 @@ describe("smooth zoom", () => {
     runFrame();
 
     expect(isMapPictured()).toBe(false);
-    expect(el("viewbox").getAttribute("transform")).toContain("scale(2.82");
+    expect(readTransform()).toContain("scale(2.82");
 
     wheel(-250);
     runFrame();
 
     expect(isMapPictured()).toBe(false);
-    expect(el("viewbox").getAttribute("transform")).toContain(`scale(${viewport.scale})`);
+    expect(readTransform()).toContain(`scale(${viewport.scale})`);
     expect(viewport.scale).toBeCloseTo(4);
   });
 
@@ -320,7 +382,7 @@ describe("smooth zoom", () => {
     window.dispatchEvent(mouse("mousemove", 460, 280));
     runFrame();
 
-    expect(el("viewbox").getAttribute("transform")).toBe("translate(-540 -320) scale(2)");
+    expect(readTransform()).toBe("translate(-540 -320) scale(2)");
     expect(el("map").style.transform).toBe("");
     window.dispatchEvent(mouse("mouseup", 460, 280));
   });
@@ -330,7 +392,7 @@ describe("smooth zoom", () => {
     runFrame();
     landZoom();
 
-    expect(el("viewbox").getAttribute("transform")).toBe("translate(-500 -300) scale(2)");
+    expect(readTransform()).toBe("translate(-500 -300) scale(2)");
     expect(el("map").hasAttribute("style")).toBe(false);
   });
 
@@ -367,7 +429,7 @@ describe("smooth zoom", () => {
     wheel(-500);
     runFrame();
 
-    expect(el("viewbox").getAttribute("transform")).toBe("translate(-500 -300) scale(2)");
+    expect(readTransform()).toBe("translate(-500 -300) scale(2)");
     expect(el("map").style.transform).toBe("");
     expect(document.documentElement.hasAttribute("data-zoom-landed")).toBe(false);
   });

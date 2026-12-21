@@ -1,5 +1,5 @@
 import { hsl, select } from "d3";
-import { applyZoomExtent, fitMapToScreen, setViewport } from "@/components/canvas";
+import { applyZoomExtent, fitMapToScreen, getDeepestZoom, setViewport } from "@/components/canvas";
 import { DEFAULT_THEME_COLOR } from "@/components/options-model";
 import type { OptionsData } from "@/components/options-schema";
 import {
@@ -170,7 +170,7 @@ const OPTION_BINDINGS: Record<string, OptionBinding> = {
   viewportWidth: { read: () => viewport.width, update: changeViewportSize, event: "change" },
   viewportHeight: { read: () => viewport.height, update: changeViewportSize, event: "change" },
   zoomExtentMin: { read: o => o.app.zoomExtent.min, update: changeZoomExtent, event: "change" },
-  zoomExtentMax: { read: o => o.app.zoomExtent.max, update: changeZoomExtent, event: "change" },
+  zoomExtentMax: { read: o => o.app.zoomExtent.max ?? getDeepestZoom(), update: changeZoomExtent, event: "change" },
   themeHue: { read: o => hsl(o.app.ui.themeColor).h, update: changeThemeHue },
   themeColor: { read: o => o.app.ui.themeColor, update: value => setTheme(value, options.app.ui.transparency) },
   transparency: { read: o => o.app.ui.transparency, update: value => setTheme(options.app.ui.themeColor, +value) }
@@ -589,7 +589,6 @@ const TEMPLATE = /* html */ `
           class="paired"
           type="number"
           min="1"
-          max="50"
           value="20"
         />
       </td>
@@ -935,8 +934,9 @@ function changeZoomExtent(value: string): void {
   const maxInput = optionInput("zoomExtentMax");
   if (+minInput.value > +maxInput.value) [minInput.value, maxInput.value] = [maxInput.value, minInput.value];
 
-  setZoomExtentPreference(Math.max(+minInput.value, 0.01), Math.min(+maxInput.value, 200));
-  setMapZoom(minmax(+value, 0.01, 200));
+  const deepest = getDeepestZoom();
+  setZoomExtentPreference(Math.max(+minInput.value, 0.01), Math.min(+maxInput.value, deepest));
+  setMapZoom(minmax(+value, 0.01, deepest));
 }
 
 /**
@@ -958,17 +958,16 @@ function fitViewportToWindow(): void {
   fitMapToScreen();
 }
 
-/** The default is the fitted view: the ceiling is the app's, the floor is the map's and the window's */
+/** The default is the fitted view: the ceiling follows the scale of the map, the floor its size and the window's */
 function restoreDefaultZoomExtent(): void {
-  Options.set(o => (o.app.zoomExtent.max = Options.getDefaultOptions().app.zoomExtent.max));
-  optionInput("zoomExtentMax").value = String(options.app.zoomExtent.max);
+  Options.set(o => (o.app.zoomExtent.max = null));
   applyZoomExtent();
   setMapZoom(options.app.zoomExtent.min);
 }
 
 /** The single writer of the zoom extent: one pair, normalised together and shown together */
 function setZoomExtentPreference(min: number, max: number): void {
-  Options.set(o => (o.app.zoomExtent = { min, max }));
+  Options.set(o => (o.app.zoomExtent = { min, max: max < getDeepestZoom() ? max : null }));
   optionInput("zoomExtentMin").value = String(min);
   optionInput("zoomExtentMax").value = String(max);
   setZoomExtent(min, max); // a hand-set floor stands until the next fit re-derives it

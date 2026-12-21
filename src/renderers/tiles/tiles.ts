@@ -2,7 +2,7 @@
 // move images around, and an edit repaints the tiles it reaches. Each zoom level has its own tiles, twice as fine as
 // the one below; the whole map is kept at the base level, which shows wherever finer tiles are not painted yet
 import type { LayerId } from "@/components/layers";
-import { isMapPictured } from "@/components/viewport";
+import { getHold, isMapPictured } from "@/components/viewport";
 import { Styles } from "@/generators/styles";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
 import { getIconsBox, getIconsChange, isIconList, isSameIcons } from "./icon-list";
@@ -76,7 +76,7 @@ interface Surface {
   host: Member; // the one the tiles lie in
   paint: PaintOp[]; // what the workers paint: the ops of the members, one after the other
   ops: FlatOp[];
-  size: string; // of the map the tiles were painted for
+  size: string; // of the map the tiles were painted for, and the pixel ratio of the screen
   version: number;
   level: number; // the level shown on top
   tiles: Map<string, TileState>;
@@ -118,6 +118,7 @@ export const TILED_LAYERS: LayerId[] = [
 
 const TILE_MARKS = ["data-tiles", "data-tiles-hit", "data-tiles-filter"]; // what a group shown as tiles is told by
 const BASE_LEVEL = 0;
+const SHOWN_AT = 1.6; // tiles show from half their density up to it: their lines are sized for a scale in between
 const SCALE_SETTLE_MS = 80; // a zoom in flight crosses levels faster than their tiles can be painted:
 const FLIGHT_REFRESH_MS = 400; // it is followed now and then, see update, and for good once it holds still
 const SWAP_INTERVAL_MS = 150; // tiles are shown in batches: each batch repaints the map once
@@ -514,7 +515,7 @@ function update(): void {
     if (!surface.container.isConnected) hide(surface.host.id); // the layer was emptied from outside
   }
   for (const surface of [...surfaces.values()]) {
-    const size = `${map.width}x${map.height}`;
+    const size = `${map.width}x${map.height}@${window.devicePixelRatio}`;
     if (surface.size !== size) for (const tile of [...surface.tiles.values()]) discard(surface, tile);
     const level = isFollowing ? viewLevel : surface.level;
     const near = pad(bounds, getSpan(level));
@@ -668,7 +669,16 @@ function pump(): void {
     tile.pending = tile.wanted;
     entry.job = { id: ++jobs, surface, tile, version: tile.wanted };
     const { level, column, row } = tile;
-    post(entry.worker, { type: "paint", job: entry.job.id, surface: surface.id, tile: { level, column, row }, map });
+    const hold = getHold(getDensity(level) / SHOWN_AT / (window.devicePixelRatio || 1));
+    const paint = {
+      type: "paint",
+      job: entry.job.id,
+      surface: surface.id,
+      tile: { level, column, row },
+      map,
+      hold
+    } as const;
+    post(entry.worker, paint);
   }
 }
 

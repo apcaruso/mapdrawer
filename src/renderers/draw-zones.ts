@@ -1,3 +1,4 @@
+import { holdLines } from "@/components/held-sizes";
 import type { Zone } from "@/generators/zones-generator";
 import { ensureEl, getVertexPath } from "@/utils";
 
@@ -12,6 +13,7 @@ export function drawZones(): void {
   );
 
   ensureEl("zones").innerHTML = visibleZones.map(drawZone).join("");
+  holdLines();
 }
 
 function drawZone({ i, cells, type, color }: Zone): string {

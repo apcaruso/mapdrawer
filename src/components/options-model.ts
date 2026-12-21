@@ -30,12 +30,21 @@ export const STORAGE_KEY = "fmg-options";
 export const DEFAULT_THEME_COLOR = "#997787";
 const SAVE_DELAY = 500;
 const RESUME_MIGRATION_KEY = "fork-resume-last-map";
+const DEEP_ZOOM_MIGRATION_KEY = "fork-deep-zoom";
 
 /** browsers that kept the old blank start resume the last saved map too, once; a later choice is kept */
 function resumeLastMapOnce(): void {
   if (localStorage.getItem(RESUME_MIGRATION_KEY)) return;
   if (options.app.onLoad === "blank") options.app.onLoad = "lastSaved";
   localStorage.setItem(RESUME_MIGRATION_KEY, "1");
+}
+
+/** browsers that kept the old ceiling of the zoom, and of the names on the way, go down to the cities too, once */
+function zoomDeepOnce(): void {
+  if (localStorage.getItem(DEEP_ZOOM_MIGRATION_KEY)) return;
+  if (options.app.zoomExtent.max === 20) options.app.zoomExtent.max = null;
+  Labels.liftZoomLimits(options.map.labels.groups);
+  localStorage.setItem(DEEP_ZOOM_MIGRATION_KEY, "1");
 }
 
 const locale = () => (typeof navigator === "undefined" ? "" : navigator.language);
@@ -103,7 +112,7 @@ class OptionsModel {
           zoom: "smooth"
         },
         onLoad: "lastSaved", // a drawing resumes where it was left; with nothing saved the map starts blank
-        zoomExtent: { min: 1, max: 20 },
+        zoomExtent: { min: 1, max: null }, // null follows the scale of the map, see getDeepestZoom
         viewport: null,
         autosave: { interval: 15, remind: true },
         ui: {
@@ -157,6 +166,7 @@ class OptionsModel {
 
     options = parseSections<OptionsData>(optionsSchema, this.getDefaultOptions(), source, "Options.restore");
     resumeLastMapOnce();
+    zoomDeepOnce();
     this.repairSets();
     this.setGraphSize(Pins.valueOr("mapWidth", window.innerWidth), Pins.valueOr("mapHeight", window.innerHeight));
     this.persist();

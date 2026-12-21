@@ -1,5 +1,6 @@
 import { forceCollide, forceSimulation, type SimulationNodeDatum, timeout } from "d3";
 import { Layers } from "@/components/layers";
+import { getHold } from "@/components/viewport";
 import type { Province } from "@/generators/provinces-generator";
 import { EmblemRenderer } from "@/renderers/emblems/renderer";
 import { Scene, ViewportLayers, type ViewportRenderContext } from "@/renderers/viewport/viewport-renderer";
@@ -324,6 +325,7 @@ function materialize(
   use.setAttribute("y", String(rn(item.y - item.shift, 2)));
   use.setAttribute("width", `${item.size}em`);
   use.setAttribute("height", `${item.size}em`);
+  use.setAttribute("transform-origin", `${item.poleX} ${item.poleY}`); // see holdSizes
   use.setAttribute("href", `#${item.id}`);
   if (renderCoa) void renderDefinition(item.id, item.coa);
 }
@@ -394,12 +396,15 @@ function releaseDefinition(type: EmblemType, i: number, id: string): void {
   if (!entity || !hasEmblem(entity)) EmblemRenderer.remove(id);
 }
 
-function isVisible({ x, y, shift }: EmblemData, { bounds }: ViewportRenderContext): boolean {
-  return x + shift >= bounds.x0 && x - shift <= bounds.x1 && y + shift >= bounds.y0 && y - shift <= bounds.y1;
+function isVisible({ x, y, shift, poleX, poleY }: EmblemData, { bounds }: ViewportRenderContext): boolean {
+  const hold = getHold(bounds.scale);
+  const [shownX, shownY, reach] = [poleX + (x - poleX) * hold, poleY + (y - poleY) * hold, shift * hold];
+  const { x0, y0, x1, y1 } = bounds;
+  return shownX + reach >= x0 && shownX - reach <= x1 && shownY + reach >= y0 && shownY - reach <= y1;
 }
 
 function isGroupHidden(type: EmblemType, scale: number): boolean {
-  const screenSize = sizes[type] * scale;
+  const screenSize = sizes[type] * scale * getHold(scale);
   return !options.app.emblems.showAll && (screenSize < 25 || screenSize > 300);
 }
 

@@ -163,3 +163,18 @@ test("viewport rendering leaves a disabled layer empty", () => {
   ViewportLayers.renderNow();
   expect(document.querySelectorAll("#goodsCells polygon")).toHaveLength(1);
 });
+
+test("deep in the map an icon is in sight by the size it is held to", () => {
+  const hasIcon = () => document.querySelectorAll("#goodsIcons > g").length > 0;
+  const [x, y] = CELLS[0];
+  setViewportSize(100, 100);
+  const look = (offX: number) => {
+    setViewportTransform(1000, -(x - offX) * 1000, -(y - 0.05) * 1000);
+    drawGoods();
+  };
+  look(0.05); // in the middle of the window
+  expect(hasIcon()).toBe(true);
+  expect(document.querySelector("#goodsIcons > g")!.getAttribute("transform-origin")).toBe(`${x} ${y}`);
+  look(-2); // two units off: an icon six units wide would reach the window, one of thirty pixels does not
+  expect(hasIcon()).toBe(false);
+});

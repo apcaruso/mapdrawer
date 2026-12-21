@@ -148,6 +148,13 @@ describe("icon painter", () => {
     expect(painter.paint(tile, icons, { x0: 100, y0: 100, x1: 200, y1: 200 }, 2)).toBe(false);
   });
 
+  it("paints a smaller icon around the middle of the listed one", () => {
+    const { log, painter, tile } = setup({ hill });
+    painter.paint(tile, list(["hill", 100, 200, 16]), everywhere, 2, 0.5);
+    painter.paint(tile, list(["hill", 100, 200, 16]), everywhere, 2, 0.5, { x: 90, y: 190, density: 2 });
+    expect(log.filter(line => line.includes("paste"))).toEqual(["0: paste 1 104 204 8 8", "0: paste 1 28 28 16 16"]);
+  });
+
   it("paints nothing for a symbol with no drawing, or with an empty one", () => {
     const { log, painter, tile } = setup({ blank: { view: [0, 0, 10, 10], parts: [] } });
     expect(painter.paint(tile, list(["gone", 0, 0, 8], ["blank", 0, 0, 8]), everywhere, 2)).toBe(false);

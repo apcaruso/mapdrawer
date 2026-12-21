@@ -1,4 +1,5 @@
 import { curveCatmullRom, line } from "d3";
+import { holdLines } from "@/components/held-sizes";
 import type { Journey, JourneyPoint, JourneySegment } from "@/types/Journey";
 import { ensureEl, round } from "@/utils";
 
@@ -7,6 +8,7 @@ export function drawJourneys(): void {
 
   const journeys = (pack.journeys ?? []).filter(j => j.visible !== false);
   ensureEl("journeys").innerHTML = journeys.map(getJourneyPaths).join("");
+  holdLines();
 
   TIME && console.timeEnd("drawJourneys");
 }

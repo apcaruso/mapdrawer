@@ -1,10 +1,11 @@
 // Save the whole .map project to browser storage or the machine
 
 import { closeDialogs } from "@/components/dialog/dialog-helpers";
+import { releaseSizes } from "@/components/held-sizes";
 import { Layers } from "@/components/layers";
 import { Notes } from "@/components/notes";
 import { tip } from "@/components/tooltips";
-import { landZoom } from "@/components/zoom";
+import { copyMap } from "@/components/zoom";
 import { GraphOverride } from "@/generators/graph-override";
 import { Tiles } from "@/renderers/tiles/tiles";
 import { getUsedFonts } from "@/services/fonts";
@@ -77,13 +78,13 @@ function prepareMapData(): string {
   const graphOverride = JSON.stringify(GraphOverride.state);
 
   // save svg
-  landZoom();
-  const cloneEl = ensureEl("map").cloneNode(true) as SVGSVGElement;
+  const cloneEl = copyMap();
 
   // reset transform values to default
   cloneEl.setAttribute("width", String(options.map.graph.width));
   cloneEl.setAttribute("height", String(options.map.graph.height));
   cloneEl.querySelector("#viewbox")?.removeAttribute("transform");
+  releaseSizes(cloneEl);
 
   Tiles.strip(cloneEl); // drawn again from the map data on load
 

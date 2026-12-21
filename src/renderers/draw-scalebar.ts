@@ -2,7 +2,28 @@ import { range, type Selection, select } from "d3";
 import { tip } from "@/components/tooltips";
 import { viewport } from "@/components/viewport";
 import { Controllers } from "@/controllers";
+import { getKmInDistanceUnit } from "@/utils/unitUtils";
 import { ensureEl, rn } from "../utils";
+
+const FEET_IN_MILE = 5280;
+const BAR_LENGTH = 100; // pixels, about, for a bar of size 1
+
+/**
+ * How long the bar is in pixels and in which unit it reads. A round number, counted in the small unit once the large
+ * one is longer than the bar: feet for miles, meters for the rest
+ */
+export function getScaleBar(scale: number, size: number): { length: number; total: number; unit: string } {
+  const { unit, scale: inMapUnit } = options.map.units.distance;
+  const wanted = (BAR_LENGTH * size * inMapUnit) / scale;
+  const meters = getKmInDistanceUnit() * 1000;
+  const isSmall = wanted < 1 && meters > 0;
+  const inUnit = !isSmall ? 1 : unit === "mi" ? FEET_IN_MILE : meters; // how many of what the bar reads in
+
+  const step = 10 ** Math.floor(Math.log10(wanted * inUnit));
+  const total = Math.round((wanted * inUnit) / step) * step;
+  const length = (total * scale) / (inMapUnit * inUnit);
+  return { length, total: rn(total, 6), unit: !isSmall ? unit : unit === "mi" ? "ft" : "m" };
+}
 
 // TODO: a renderer should not own controls. Move this to a proper scale-bar component once one exists
 function addScaleBarControls(scaleBar: Selection<SVGGElement, unknown, null, undefined>): void {
@@ -28,13 +49,12 @@ export function drawScaleBar(
   const isRendered = Boolean(renderedContent.size());
   TIME && !isRendered && console.time("drawScaleBar");
 
-  const unit = options.map.units.distance.unit;
   const { barSize: size, label, x: posX, y: posY } = styles.scaleBar.options;
 
   renderedContent?.remove(); // redraw content every time, but not scaleBarBack
   const content = scaleBar.append("g").attr("id", "scaleBarContent");
 
-  const length = getLength();
+  const { length, total, unit } = getScaleBar(scaleLevel, size);
   const lines = content.append("g");
   lines
     .append("line")
@@ -72,10 +92,7 @@ export function drawScaleBar(
     .attr("x", (d: number) => rn((d * length) / 5, 2))
     .attr("y", 0)
     .attr("dy", "-.6em")
-    .text(
-      (d: number) =>
-        rn((((d * length) / 5) * options.map.units.distance.scale) / scaleLevel) + (d < 5 ? "" : ` ${unit}`)
-    );
+    .text((d: number) => rn((d * total) / 5, 6) + (d < 5 ? "" : ` ${unit}`));
 
   if (label) {
     texts
@@ -111,21 +128,6 @@ export function drawScaleBar(
   }
 
   TIME && !isRendered && console.timeEnd("drawScaleBar");
-
-  function getLength(): number {
-    const init = 100;
-
-    let val = (init * size * options.map.units.distance.scale) / scaleLevel; // bar length in distance unit
-    if (val > 900)
-      val = rn(val, -3); // round to 1000
-    else if (val > 90)
-      val = rn(val, -2); // round to 100
-    else if (val > 9)
-      val = rn(val, -1); // round to 10
-    else val = rn(val); // round to 1
-    const length = (val * scaleLevel) / options.map.units.distance.scale; // actual length in pixels on this scale
-    return length;
-  }
 }
 
 export function removeScaleBar() {

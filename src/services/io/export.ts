@@ -1,9 +1,10 @@
 import type { Selection } from "d3";
 import { select } from "d3";
+import { releaseSizes, writeSizes } from "@/components/held-sizes";
 import { Layers } from "@/components/layers";
 import { tip } from "@/components/tooltips";
 import { viewport } from "@/components/viewport";
-import { landZoom } from "@/components/zoom";
+import { copyMap } from "@/components/zoom";
 import { renderEmblemDefinitions } from "@/renderers/draw-emblems";
 import { drawScaleBar } from "@/renderers/draw-scalebar";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
@@ -256,8 +257,7 @@ async function getMapURL(type: string, config: GetMapURLOptions = {}): Promise<s
     noVignette = false,
     fullMap = false
   } = config;
-  landZoom();
-  const cloneEl = ensureEl("map").cloneNode(true) as SVGSVGElement;
+  const cloneEl = copyMap();
   cloneEl.id = "fantasyMap";
   document.body.appendChild(cloneEl);
   const clone: MapSelection = select(cloneEl);
@@ -271,10 +271,14 @@ async function getMapURL(type: string, config: GetMapURLOptions = {}): Promise<s
       // reset transform to show the whole map
       clone.attr("width", options.map.graph.width).attr("height", options.map.graph.height);
       clone.select("#viewbox").attr("transform", null);
+      releaseSizes(cloneEl);
       ViewportLayers.renderTo(cloneEl);
 
       if (!noScaleBar) drawScaleBar(cloneEl, 1, options.map.graph.width, options.map.graph.height);
-    } else ViewportLayers.renderRasterTo(cloneEl);
+    } else {
+      ViewportLayers.renderRasterTo(cloneEl);
+      writeSizes(cloneEl);
+    }
 
     const isFirefox = navigator.userAgent.toLowerCase().indexOf("firefox") > -1;
     if (isFirefox && type === "mesh") clone.select("#oceanPattern").remove();

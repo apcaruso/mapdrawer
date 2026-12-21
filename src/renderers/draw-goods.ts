@@ -1,4 +1,6 @@
 import { Layers } from "@/components/layers";
+import { getHold } from "@/components/viewport";
+import type { ViewportBounds } from "@/renderers/viewport/viewport-renderer";
 import {
   type Box,
   boundsIntersect,
@@ -194,15 +196,16 @@ function renderCellProduction(bounds: Box): string {
   return markup.join("");
 }
 
-function renderResourceIcons(bounds: Box): string {
+function renderResourceIcons(bounds: ViewportBounds): string {
   const { circle: drawCircle, size: iconSize } = styles.goods.goodsIcons.options;
   const half = iconSize / 2;
+  const reach = half * getHold(bounds.scale);
   const markup: string[] = [];
 
   for (const { x, y, goodId, color, stroke, icon } of resourceIcons) {
-    if (!boundsIntersect({ x0: x - half, y0: y - half, x1: x + half, y1: y + half }, bounds)) continue;
+    if (!boundsIntersect({ x0: x - reach, y0: y - reach, x1: x + reach, y1: y + reach }, bounds)) continue;
     markup.push(
-      `<g data-i="${goodId}">${
+      `<g data-i="${goodId}" transform-origin="${x} ${y}">${
         drawCircle ? `<circle cx="${x}" cy="${y}" r="${half}" fill="${color}" stroke="${stroke}" />` : ""
       }<use href="#${icon}" x="${rn(x - half, 2)}" y="${rn(y - half, 2)}" width="${iconSize}" height="${iconSize}"/></g>`
     );
@@ -211,7 +214,8 @@ function renderResourceIcons(bounds: Box): string {
   return markup.join("");
 }
 
-function renderBurgPlates(bounds: Box): string {
+function renderBurgPlates(bounds: ViewportBounds): string {
+  const hold = getHold(bounds.scale);
   // plate icon size is user-defined; the rest of the geometry and font scale with it
   const plateIcon = styles.goods.goodsBurgs.options.size;
   const scale = plateIcon / PLATE_ICON;
@@ -234,9 +238,9 @@ function renderBurgPlates(bounds: Box): string {
     const plateHeight = plateIcon + platePadY * 2;
     const plateX = x - plateWidth / 2;
     const plateY = y + PLATE_DY;
-    if (!boundsIntersect({ x0: plateX, y0: plateY, x1: plateX + plateWidth, y1: plateY + plateHeight }, bounds)) {
-      continue;
-    }
+    const [x0, x1] = [x - (plateWidth / 2) * hold, x + (plateWidth / 2) * hold];
+    const [y0, y1] = [y + PLATE_DY * hold, y + (PLATE_DY + plateHeight) * hold];
+    if (!boundsIntersect({ x0, y0, x1, y1 }, bounds)) continue;
 
     const iconY = plateY + platePadY;
     const mid = iconY + plateIcon / 2;
@@ -250,7 +254,7 @@ function renderBurgPlates(bounds: Box): string {
       offset += entryWidth(value) + plateEntryGap;
     }
 
-    markup.push(`<g data-id="${burgId}">${content}</g>`);
+    markup.push(`<g data-id="${burgId}" transform-origin="${x} ${y}">${content}</g>`);
   }
 
   return markup.join("");

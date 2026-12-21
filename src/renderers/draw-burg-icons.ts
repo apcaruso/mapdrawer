@@ -1,4 +1,5 @@
 import { Layers } from "@/components/layers";
+import { getHold } from "@/components/viewport";
 import type { Burg } from "@/generators/burgs-generator";
 import { Tiles } from "@/renderers/tiles/tiles";
 import { ViewportLayers, type ViewportRenderContext } from "@/renderers/viewport/viewport-renderer";
@@ -62,20 +63,23 @@ function reconcileBurgIcons({ root, bounds }: ViewportRenderContext): void {
       attrs.push(["data-icon", icon]);
 
       // Symbols overflow their viewBox; the tallest burg artwork reaches two em above its anchor.
-      const padding = 2 * (Math.abs(groupStyle?.options.size ?? 1) + (groupStyle?.attrs["stroke-width"] ?? 0));
+      const hold = getHold(bounds.scale);
+      const padding = 2 * hold * (Math.abs(groupStyle?.options.size ?? 1) + (groupStyle?.attrs["stroke-width"] ?? 0));
       const { x0, y0, x1, y1 } = bounds;
       const icons: Attrs[] = [];
       for (const { i, x: burgX, y: burgY, port } of burgsByGroup.get(name) || []) {
         if (isAnchor && !port) continue;
         const x = burgX + dx;
         const y = burgY + dy;
-        if (x + padding < x0 || x - padding > x1 || y + padding < y0 || y - padding > y1) continue;
+        const [shownX, shownY] = [burgX + dx * hold, burgY + dy * hold];
+        if (shownX + padding < x0 || shownX - padding > x1 || shownY + padding < y0 || shownY - padding > y1) continue;
         icons.push([
           ["id", `${isAnchor ? "anchor" : "burg"}${i}`],
           ["data-id", String(i)],
           ["href", icon],
           ["x", String(x)],
-          ["y", String(y)]
+          ["y", String(y)],
+          ["transform-origin", `${burgX} ${burgY}`] // see holdSizes
         ]);
       }
       drawn.push({ attrs, icons });

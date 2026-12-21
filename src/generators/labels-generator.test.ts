@@ -49,6 +49,15 @@ describe("LabelsModule", () => {
   });
 });
 
+describe("liftZoomLimits", () => {
+  it("lifts the old limits of the names that go down to the cities, and no other", () => {
+    const limits = { burg: 25, route: 40, river: 12, state: 25 };
+    const groups = Object.entries(limits).map(([type, max]) => ({ type, zoom: { min: 1, max: max as number | null } }));
+    labels.liftZoomLimits(groups as never);
+    expect(groups.map(({ zoom }) => zoom.max)).toEqual([null, null, 12, 25]);
+  });
+});
+
 describe("ensureBurgLabelGroups", () => {
   beforeEach(() => {
     options.map.burgs.groups = [{ name: "city" }, { name: "town" }, { name: "customgroup" }] as never;
@@ -62,8 +71,8 @@ describe("ensureBurgLabelGroups", () => {
     expect(names.includes("town")).toBe(true);
     expect(names.includes("customgroup")).toBe(true);
     // known modern names take their default bounds; unknown names get the fallback
-    expect(options.map.labels.groups.find(g => g.name === "city")?.zoom).toEqual({ min: 1.4, max: 25 });
-    expect(options.map.labels.groups.find(g => g.name === "customgroup")?.zoom).toEqual({ min: 2, max: 30 });
+    expect(options.map.labels.groups.find(g => g.name === "city")?.zoom).toEqual({ min: 1.4, max: null });
+    expect(options.map.labels.groups.find(g => g.name === "customgroup")?.zoom).toEqual({ min: 2, max: null });
     // existing entries are left alone
     expect(options.map.labels.groups.find(g => g.name === "cities")?.zoom).toEqual({ min: 1, max: 25 });
   });

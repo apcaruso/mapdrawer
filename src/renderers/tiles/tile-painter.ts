@@ -1,7 +1,8 @@
 // Paints one tile of a surface on a canvas. A surface is a list of fills, lines and icons, painted in order; no DOM,
 // so a worker runs it
+import type { Frame } from "./local-path";
 import { type Box, intersects, pad, shift } from "./path-geometry";
-import { GUTTER, getDensity, getPaintedBox, type MapSize, TILE_SIZE, type Tile } from "./tile-grid";
+import { GUTTER, getDensity, getPaintedBox, getTileBox, type MapSize, TILE_SIZE, type Tile } from "./tile-grid";
 
 /** A shape, or the whole map without one, filled with a colour or cut out of what is painted so far */
 export interface FillOp {
@@ -31,6 +32,7 @@ export interface LineOp {
 /** The icons of a list, each the drawing of a symbol at its place */
 export interface IconOp {
   icons: string;
+  hold?: number; // how much smaller than they are listed, standing where they stand
 }
 
 /** Keeps what is painted so far only where the fills of the mask paint */
@@ -44,6 +46,26 @@ export interface ShadowOp {
 }
 
 export type PaintOp = FillOp | LineOp | IconOp | MaskOp | ShadowOp;
+
+/**
+ * The ops with all that has a size of its own, and not one of the map, that much smaller: how wide lines are, how far a
+ * shadow falls. Deep in the map they stay as large on screen as they were on the way there
+ */
+export function shrink(ops: PaintOp[], hold: number): PaintOp[] {
+  if (hold === 1) return ops;
+  const shrinkFill = (op: FillOp): FillOp =>
+    op.dx || op.dy ? { ...op, dx: (op.dx ?? 0) * hold, dy: (op.dy ?? 0) * hold } : op;
+  return ops.map(op => {
+    if ("mask" in op) return { mask: op.mask.map(shrinkFill) };
+    if ("shadow" in op) {
+      const { blur, dx, dy } = op.shadow;
+      return { shadow: { blur: blur * hold, dx: dx * hold, dy: dy * hold } };
+    }
+    if ("icons" in op) return { ...op, hold };
+    if ("fill" in op) return shrinkFill(op);
+    return { ...op, width: op.width * hold, ...(op.dash && { dash: op.dash.map(length => length * hold) }) };
+  });
+}
 
 const isCut = (op: PaintOp): boolean => "cut" in op && op.cut === true;
 
@@ -98,107 +120,140 @@ export type Canvas2D = Pick<
 export interface Painter {
   getOutlines: (shape: string) => Outline[]; // the outlines of a shape, each with its box
   getLine: (shape: string, box: Box, isDashed: boolean) => Path2D | null; // what a line along them shows of itself there
-  paintIcons: (canvas: Canvas2D, icons: string, box: Box, density: number) => boolean; // false: none is in the box
+  // both of them in the pixels of the frame, a dashed line with its dashes cut
+  getLocalArea: (shape: string, box: Box, frame: Frame) => Path2D | null;
+  getLocalLine: (shape: string, box: Box, frame: Frame, dash: number[]) => Path2D | null;
+  paintIcons: (canvas: Canvas2D, op: IconOp, box: Box, density: number, frame?: Frame) => boolean; // false: none is there
   createPath: () => Path2D;
   createCanvas: (size: number) => Canvas2D; // a clear square canvas
 }
 
 export const TILE_PIXELS = TILE_SIZE + 2 * GUTTER;
 
-/** The tile of a surface, or null when nothing of the surface shows on it */
-export function paintTile(ops: PaintOp[], tile: Tile, map: MapSize, painter: Painter): Canvas2D | null {
+const LOCAL_LEVEL = 6; // from here on a tile is painted in pixels of its own: see local-path
+
+/** what is painted on: a canvas, the part of the map it shows and how */
+interface Sheet {
+  canvas: Canvas2D;
+  box: Box;
+  density: number;
+  frame?: Frame; // the canvas is drawn on in pixels and not in map units
+}
+
+/** The tile of a surface, or null when nothing of the surface shows on it. For hold, see shrink */
+export function paintTile(all: PaintOp[], tile: Tile, map: MapSize, painter: Painter, hold = 1): Canvas2D | null {
+  const ops = shrink(all, hold);
   const density = getDensity(tile.level);
   // a shadow falls on the tile from what lies off it: that much more is painted around, and cut off at the end
   const margin = Math.ceil(getShadowReach(ops) * density);
   const box = pad(getPaintedBox(tile), margin / density);
-  let canvas = createLayer(tile, map, painter, margin);
+  const newSheet = () => createSheet(tile, map, painter, margin, box);
+  let sheet = newSheet();
   let painted = false;
 
   for (const op of ops) {
     if (!("mask" in op) && !("shadow" in op)) {
-      if (paintOp(canvas, op, tile, box, painter) && !isCut(op)) painted = true; // a cut leaves less, not more
+      if (paintOp(sheet, op, painter) && !isCut(op)) painted = true; // a cut leaves less, not more
       continue;
     }
     if (!painted) continue;
-    const layer = createLayer(tile, map, painter, margin);
+    const layer = newSheet();
     if ("mask" in op) {
-      painted = op.mask.map(part => paintFill(layer, part, box, painter)).some(Boolean);
+      painted = op.mask.map(part => paintFill(layer, part, painter)).some(Boolean);
+      const { canvas } = sheet;
       canvas.globalCompositeOperation = "destination-in";
       canvas.globalAlpha = 1;
       canvas.setTransform(1, 0, 0, 1, 0, 0);
-      canvas.drawImage(layer.canvas, 0, 0);
-      aim(canvas, tile, margin);
+      canvas.drawImage(layer.canvas.canvas, 0, 0);
+      aim(sheet, tile, margin);
       continue;
     }
-    layer.setTransform(1, 0, 0, 1, 0, 0);
-    layer.shadowColor = "#000";
-    layer.shadowBlur = 2 * op.shadow.blur * density; // a canvas blurs by half of it
-    layer.shadowOffsetX = op.shadow.dx * density;
-    layer.shadowOffsetY = op.shadow.dy * density;
-    layer.drawImage(canvas.canvas, 0, 0);
-    layer.shadowColor = "transparent";
+    const { canvas } = layer;
+    canvas.setTransform(1, 0, 0, 1, 0, 0);
+    canvas.shadowColor = "#000";
+    canvas.shadowBlur = 2 * op.shadow.blur * density; // a canvas blurs by half of it
+    canvas.shadowOffsetX = op.shadow.dx * density;
+    canvas.shadowOffsetY = op.shadow.dy * density;
+    canvas.drawImage(sheet.canvas.canvas, 0, 0);
+    canvas.shadowColor = "transparent";
     aim(layer, tile, margin);
-    canvas = layer;
+    sheet = layer;
   }
-  if (!painted || !margin) return painted ? canvas : null;
+  if (!painted || !margin) return painted ? sheet.canvas : null;
   const cut = painter.createCanvas(TILE_PIXELS);
-  cut.drawImage(canvas.canvas, -margin, -margin);
+  cut.drawImage(sheet.canvas.canvas, -margin, -margin);
   return cut;
 }
 
 /** false when the op leaves the tile as it was */
-function paintOp(canvas: Canvas2D, op: FillOp | LineOp | IconOp, tile: Tile, box: Box, painter: Painter): boolean {
-  if ("stroke" in op) return paintLine(canvas, op, box, painter);
-  if (!("icons" in op)) return paintFill(canvas, op, box, painter, 1 / getDensity(tile.level));
+function paintOp(sheet: Sheet, op: FillOp | LineOp | IconOp, painter: Painter): boolean {
+  if ("stroke" in op) return paintLine(sheet, op, painter);
+  if (!("icons" in op)) return paintFill(sheet, op, painter);
+  const { canvas, box, density, frame } = sheet;
   canvas.globalCompositeOperation = "source-over";
   canvas.globalAlpha = 1;
-  return painter.paintIcons(canvas, op.icons, box, getDensity(tile.level));
+  return painter.paintIcons(canvas, op, box, density, frame);
 }
 
-/** map units to the pixels of the tile, on a canvas with a margin around it */
-function aim(canvas: Canvas2D, tile: Tile, margin: number): void {
-  const density = getDensity(tile.level);
+/** map units to the pixels of the tile, on a canvas with a margin around it, unless it is drawn on in pixels */
+function aim({ canvas, density, frame }: Sheet, tile: Tile, margin: number): void {
   const edge = GUTTER + margin;
-  canvas.setTransform(density, 0, 0, density, edge - tile.column * TILE_SIZE, edge - tile.row * TILE_SIZE);
+  if (frame) canvas.setTransform(1, 0, 0, 1, 0, 0);
+  else canvas.setTransform(density, 0, 0, density, edge - tile.column * TILE_SIZE, edge - tile.row * TILE_SIZE);
 }
 
-function createLayer(tile: Tile, { width, height }: MapSize, painter: Painter, margin: number): Canvas2D {
+function createSheet(tile: Tile, map: MapSize, painter: Painter, margin: number, box: Box): Sheet {
   const canvas = painter.createCanvas(TILE_PIXELS + 2 * margin);
-  aim(canvas, tile, margin);
+  const density = getDensity(tile.level);
+  const { x0, y0 } = pad(getTileBox(tile), (GUTTER + margin) / density);
+  const sheet = { canvas, box, density, ...(tile.level >= LOCAL_LEVEL && { frame: { x: x0, y: y0, density } }) };
+  aim(sheet, tile, margin);
   canvas.beginPath();
-  canvas.rect(0, 0, width, height);
+  canvas.rect(...getRect({ x0: 0, y0: 0, x1: map.width, y1: map.height }, sheet));
   canvas.clip(); // nothing is painted off the map
-  return canvas;
+  return sheet;
 }
 
-function paintFill(canvas: Canvas2D, op: FillOp, box: Box, painter: Painter, pixel = 0): boolean {
+/** a box the way it is given to the canvas */
+function getRect({ x0, y0, x1, y1 }: Box, { frame }: Pick<Sheet, "frame">): [number, number, number, number] {
+  const { x, y, density } = frame ?? { x: 0, y: 0, density: 1 };
+  return [(x0 - x) * density, (y0 - y) * density, (x1 - x0) * density, (y1 - y0) * density];
+}
+
+function getArea(shape: string, box: Box, frame: Frame | undefined, painter: Painter): Path2D | null {
+  if (frame) return painter.getLocalArea(shape, box, frame);
+  // an outline that does not reach the tile fills nothing on it, whichever fill rule
+  const reaching = painter.getOutlines(shape).filter(outline => intersects(outline.box, box));
+  if (!reaching.length) return null;
+  const path = painter.createPath();
+  for (const outline of reaching) path.addPath(outline.path);
+  return path;
+}
+
+function paintFill(sheet: Sheet, op: FillOp, painter: Painter): boolean {
+  const { canvas, box, density, frame } = sheet;
   const { shape, dx = 0, dy = 0 } = op;
-  let path: Path2D | null = null;
-  if (shape !== undefined) {
-    // an outline that does not reach the tile fills nothing on it, whichever fill rule
-    const reaching = painter.getOutlines(shape).filter(outline => intersects(shift(outline.box, dx, dy), box));
-    if (!reaching.length) return false;
-    path = painter.createPath();
-    for (const outline of reaching) path.addPath(outline.path);
-  }
+  const path = shape === undefined ? null : getArea(shape, shift(box, -dx, -dy), frame, painter);
+  if (shape !== undefined && !path) return false;
 
   canvas.globalCompositeOperation = op.cut ? "destination-out" : op.under ? "destination-over" : "source-over";
   canvas.globalAlpha = op.alpha ?? 1;
   canvas.fillStyle = op.cut ? "#000" : op.fill;
-  if (!path) canvas.fillRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
+  if (!path) canvas.fillRect(...getRect(box, sheet));
   else if (dx || dy) {
-    canvas.translate(dx, dy);
+    const unit = frame ? density : 1;
+    canvas.translate(dx * unit, dy * unit);
     canvas.fill(path, op.rule ?? "evenodd");
-    canvas.translate(-dx, -dy);
+    canvas.translate(-dx * unit, -dy * unit);
   } else canvas.fill(path, op.rule ?? "evenodd");
 
   // two fills side by side, smoothed, each cover half of the pixels between them: a quarter of what is under them
   // would show there. A line of the same colour along the outline covers them whole
   const isWhole = shape !== undefined && !op.cut && !dx && !dy && (op.alpha ?? 1) === 1;
-  const edge = op.joined && isWhole ? painter.getLine(shape, box, false) : null;
+  const edge = op.joined && isWhole ? getLine(sheet, shape, box, [], painter) : null;
   if (edge) {
     canvas.strokeStyle = op.fill;
-    canvas.lineWidth = pixel;
+    canvas.lineWidth = frame ? 1 : 1 / density;
     canvas.lineCap = "butt";
     canvas.lineJoin = "round";
     canvas.setLineDash([]);
@@ -207,19 +262,23 @@ function paintFill(canvas: Canvas2D, op: FillOp, box: Box, painter: Painter, pix
   return true;
 }
 
-function paintLine(canvas: Canvas2D, op: LineOp, box: Box, painter: Painter): boolean {
+const getLine = ({ frame }: Sheet, shape: string, box: Box, dash: number[], painter: Painter): Path2D | null =>
+  frame ? painter.getLocalLine(shape, box, frame, dash) : painter.getLine(shape, box, dash.length > 0);
+
+function paintLine(sheet: Sheet, op: LineOp, painter: Painter): boolean {
+  const { canvas, box, density, frame } = sheet;
   const dash = op.dash ?? [];
-  const path = painter.getLine(op.shape, pad(box, getLineReach(op)), dash.length > 0);
+  const path = getLine(sheet, op.shape, pad(box, getLineReach(op)), dash, painter);
   if (!path) return false;
 
   canvas.globalCompositeOperation = op.cut ? "destination-out" : "source-over";
   canvas.globalAlpha = op.alpha ?? 1;
   canvas.strokeStyle = op.cut ? "#000" : op.stroke;
-  canvas.lineWidth = op.width;
+  canvas.lineWidth = op.width * (frame ? density : 1);
   canvas.lineCap = op.cap ?? "butt";
   canvas.lineJoin = op.join ?? "miter";
   canvas.miterLimit = MITER_LIMIT;
-  canvas.setLineDash(dash);
+  canvas.setLineDash(frame ? [] : dash);
   canvas.stroke(path);
   return true;
 }

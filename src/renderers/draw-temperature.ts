@@ -10,6 +10,7 @@ import {
   scaleSequential,
   select
 } from "d3";
+import { holdLines } from "@/components/held-sizes";
 import { viewport } from "@/components/viewport";
 import { connectVertices, convertTemperature, round } from "../utils";
 
@@ -129,6 +130,7 @@ const temperatureRenderer = (): void => {
     labels.push([x, y, t]);
   }
 
+  holdLines();
   TIME && console.timeEnd("drawTemperature");
 };
 

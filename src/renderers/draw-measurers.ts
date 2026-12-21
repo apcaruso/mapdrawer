@@ -1,5 +1,6 @@
 import { curveCatmullRom, curveCatmullRomClosed, line, polygonArea, select } from "d3";
 import polylabel from "polylabel";
+import { holdLines } from "@/components/held-sizes";
 import type { Measurer, MeasurerType } from "@/generators/measurers-generator";
 import type { Point } from "@/generators/voronoi";
 import { getArea, getAreaUnit, last, rn, round, si } from "@/utils";
@@ -28,6 +29,10 @@ export function drawMeasurers(): void {
   if (!pack.measurers) return;
   const style = getMeasurerStyle();
   for (const measurer of pack.measurers) RENDERERS[measurer.type](measurer, style);
+  for (const text of document.querySelectorAll("#ruler text")) {
+    text.setAttribute("transform-origin", `${text.getAttribute("x")} ${text.getAttribute("y")}`);
+  }
+  holdLines();
 }
 
 const RENDERERS: Record<MeasurerType, (measurer: Measurer, style: MeasurerStyle) => void> = {

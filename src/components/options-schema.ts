@@ -189,9 +189,10 @@ export const optionsSchema = z.strictObject({
       zoom: z.enum(["smooth", "sharp"]) // smooth scales the map on screen while a zoom is in flight, sharp draws each frame
     }),
     onLoad: z.enum(["blank", "random", "lastSaved"]), // what the app does with no map asked for
-    zoomExtent: z.strictObject({ min: positive, max: positive }).refine(({ min, max }) => min <= max, {
-      message: "zoomExtent.min must not exceed max"
-    }),
+    // max is null until the user sets one: a map is then zoomed down to a metre a pixel, see getDeepestZoom
+    zoomExtent: z
+      .strictObject({ min: positive, max: positive.nullable() })
+      .refine(({ min, max }) => max === null || min <= max, { message: "zoomExtent.min must not exceed max" }),
     // the map window on screen. null until the user sets one: it then follows the browser window
     viewport: z.strictObject({ width: positive, height: positive }).nullable(),
     autosave: z.strictObject({ interval: count, remind: z.boolean() }), // interval in minutes, 0 is off

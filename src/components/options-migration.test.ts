@@ -249,3 +249,16 @@ it("uses an explicitly selected preview grid and clears its old heights", async 
     vi.unstubAllGlobals();
   }
 });
+
+it("lifts the old ceiling of the zoom once, and keeps one chosen later", () => {
+  options.app.zoomExtent.max = 20;
+  Options.persist();
+
+  Options.restore();
+  expect(options.app.zoomExtent.max).toBeNull();
+
+  options.app.zoomExtent.max = 20;
+  Options.persist();
+  Options.restore();
+  expect(options.app.zoomExtent.max).toBe(20);
+});

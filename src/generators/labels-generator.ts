@@ -47,62 +47,62 @@ export class LabelsModule {
         name: "river",
         type: "river",
         layerDependency: "rivers",
-        zoom: { min: 9, max: 40 },
+        zoom: { min: 9, max: null },
         isDefault: true
       },
       {
         name: "route",
         type: "route",
         layerDependency: "routes",
-        zoom: { min: 9, max: 40 },
+        zoom: { min: 9, max: null },
         isDefault: true
       },
       // burg groups from Burgs.getDefaultGroups()
       {
         name: "hamlet",
         type: "burg",
-        zoom: { min: 5, max: 60 }
+        zoom: { min: 5, max: null }
       },
       {
         name: "village",
         type: "burg",
-        zoom: { min: 3, max: 40 }
+        zoom: { min: 3, max: null }
       },
       {
         name: "trading_post",
         type: "burg",
-        zoom: { min: 5, max: 60 }
+        zoom: { min: 5, max: null }
       },
       {
         name: "caravanserai",
         type: "burg",
-        zoom: { min: 5, max: 60 }
+        zoom: { min: 5, max: null }
       },
       {
         name: "monastery",
         type: "burg",
-        zoom: { min: 5, max: 60 }
+        zoom: { min: 5, max: null }
       },
       {
         name: "fort",
         type: "burg",
-        zoom: { min: 5, max: 60 }
+        zoom: { min: 5, max: null }
       },
       {
         name: "town",
         type: "burg",
-        zoom: { min: 2, max: 30 },
+        zoom: { min: 2, max: null },
         isDefault: true
       },
       {
         name: "city",
         type: "burg",
-        zoom: { min: 1.4, max: 25 }
+        zoom: { min: 1.4, max: null }
       },
       {
         name: "capital",
         type: "burg",
-        zoom: { min: 1, max: 25 }
+        zoom: { min: 1, max: null }
       },
       // province, state and default group for custom labels
       {
@@ -173,6 +173,14 @@ export class LabelsModule {
       options.map.labels.groups.push(
         defaultGroup ?? { ...structuredClone(this.getFallbackGroup("burg")), name, isDefault: false }
       );
+    }
+  }
+
+  /** names were taken off past some zoom, once too large to read: they are held to a size now, and stay to the last */
+  liftZoomLimits(groups: LabelGroup[]): void {
+    const isOldLimit = (max: number | null) => max !== null && [25, 30, 40, 60].includes(max);
+    for (const { type, zoom } of groups) {
+      if (["burg", "river", "route"].includes(type) && isOldLimit(zoom?.max)) zoom.max = null;
     }
   }
 

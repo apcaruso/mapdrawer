@@ -1,6 +1,6 @@
-import { geoEquirectangular, geoGraticule, geoPath, select } from "d3";
-import { viewport } from "@/components/viewport";
-import { ensureEl, rn, round } from "@/utils";
+import { geoEquirectangular, geoGraticule, select } from "d3";
+import { getHold, HELD_FROM, viewport } from "@/components/viewport";
+import { ensureEl, rn } from "@/utils";
 
 const STEPS = [0.5, 1, 2, 5, 10, 15, 30]; // possible distances between the graticule lines, in degrees
 
@@ -30,7 +30,9 @@ export function drawCoordinates(): void {
   }
 
   coordinates.selectAll("*").remove(); // the grid and the label size depend on the zoom level
-  coordinates.attr("font-size", Math.max(rn(desiredSize / viewport.scale ** 0.8, 2), 0.1));
+  const hold = getHold(viewport.scale); // past the scale it is from, the labels stay as they are there
+  const size = desiredSize / (hold < 1 ? HELD_FROM : viewport.scale) ** 0.8;
+  coordinates.attr("font-size", Math.max(rn(size, 2), 0.1) * hold);
 
   const graticule = geoGraticule()
     .extent([
@@ -58,11 +60,17 @@ export function drawCoordinates(): void {
     return { x, y, text, isLatitude };
   });
 
+  // straight in this projection: an end to end stroke for each line
+  const path = graticule.lines().map(({ coordinates }) => {
+    const [start, end] = [coordinates[0], coordinates.at(-1)!].map(point => projection(point as [number, number])!);
+    return `M${start.map(way => rn(way, 2))}L${end.map(way => rn(way, 2))}`;
+  });
+
   coordinates
     .append("g")
     .attr("id", "coordinateGrid")
     .append("path")
-    .attr("d", round(geoPath(projection)(graticule())!))
+    .attr("d", path.join(""))
     .attr("vector-effect", "non-scaling-stroke");
 
   const labelGroups = coordinates.append("g").attr("id", "coordinateLabels");

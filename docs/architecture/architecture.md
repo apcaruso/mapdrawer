@@ -684,22 +684,37 @@ reflow. **Minimising element count is the single biggest rendering lever.**
   drawn with strokes becomes fills and lines that cut (`cut`), as for the waves and the bands. A cut
   goes through all that is painted before it: paint what is cut first and what lies below it after,
   `under` it, as the lakes do with their ripples.
-- **A zoom in flight draws nothing** (`components/zoom.ts`, option `performance.zoom`). `#viewbox`
-  is a compositor layer, so a pan moves it; a zoom scales the whole `#map` by a CSS transform, as a
+- **A zoom in flight draws nothing** (`components/zoom.ts`, option `performance.zoom`). `#mapPan`, a
+  group made around `#viewbox` at run time to move it, is a compositor layer, so a pan draws nothing; a zoom scales the whole `#map` by a CSS transform, as a
   picture of the view it was last drawn for, and the map is drawn once on landing. Whatever would
   change the map meanwhile waits for the landing (`isMapPictured`): each change would draw it all
-  again. Code that copies `#map` calls `landZoom()` first. Read pointer positions through
+  again. Code that copies `#map` calls `copyMap()`, which lands the zoom and leaves `#mapPan` out. Read pointer positions through
   `#viewbox`, or through `#map` for screen units: both stay right during a flight. The browser
   keeps a layer hinted with `will-change: transform` at the scale it was last drawn, so a landing
   drops the hint for two frames (`data-zoom-landed`): without that the map can stay blurred.
 - **A frame that moves the map moves nothing else.** Chromium works the layers of the whole page
   out again, for ms that grow with the labels on screen, whenever a frame changes more than an
-  animated transform. So, on Chromium, `#map` and `#viewbox` carry a paused animation that adds
+  animated transform. So, on Chromium, `#map` and `#mapPan` carry a paused animation that adds
   nothing to their transform (`markMapMoving`); `#map` is `position: fixed`, since a scaled box in the flow stretches
   what the page scrolls to; and what is not part of the map (scale bar, legend) is not scaled back
   inside it during a flight, where its text would be laid out again, but hidden
   (`data-map-pictured`) and shown as a copy in `#mapHeld`, above the map. Take off the page what
   is no longer seen: an unseen CSS animation still has the browser make 60 frames a second.
+- **Deep in the map a unit is not a pixel.** The zoom goes on to a meter per pixel (`getDeepestZoom` in
+  `canvas.ts`), where a map unit is wider than the screen. Four rules keep it whole:
+  - *Things keep a size on screen.* Past zoom 20 icons, names, markers, emblems and line widths are held by
+    `getHold(scale)` (`viewport.ts`): down to half their zoom-20 size, then constant. The stylesheet applies it from
+    `--hold` on `#viewbox[data-held]`, written by `holdSizes` (`held-sizes.ts`); what has a size of the land (tiles,
+    areas, rivers) is left alone. Give a new element of this kind a rule there and a `transform-origin` at the place
+    it is for. Files get the sizes of the map back (`releaseSizes`), a picture of the screen gets what is seen
+    (`writeSizes`).
+  - *Numbers are small.* A browser reads the numbers of an attribute and of a path in 24 bits. Tiles from
+    `LOCAL_LEVEL` are painted in pixels of their own (`local-path.ts`), and the pan is written in two parts (`writePan`).
+  - *A layer is counted in pixels.* Chromium counts the tiles of a compositor layer in the units of the first thing
+    drawn in it, whole ones: in map units it paints dozens of screens and runs out of memory, which shows as black.
+    So `#mapPan` only pans there (`data-deep`), starts with an empty drawing in pixels, and has no other layer inside.
+  - *Long lines are not for the browser to find or dash.* Its hit test of a stroke takes seconds: the line under the
+    pointer is found by `findTarget` (`tiles/line-finder.ts`), and a line drawn as a shape there is solid and thin.
 - **A pan changes the page as seldom as it can.** Each change under `#viewbox` has the browser
   draw much of that layer again, whatever its size. So the per-view layers
   (`renderers/viewport/`) reach further ahead of a pan, along its way, and go back to their

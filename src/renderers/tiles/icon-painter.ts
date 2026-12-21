@@ -1,6 +1,7 @@
 // Paints the icons of a list on a tile. A small icon is a picture of its symbol, kept at a few sizes and pasted where
 // the icon goes; a large one is drawn from the outlines of the symbol, so it stays sharp however deep the zoom
 import { getIconsIn, type IconList } from "./icon-list";
+import type { Frame } from "./local-path";
 import type { Box } from "./path-geometry";
 import type { Drawing } from "./symbol-drawing";
 import type { Canvas2D } from "./tile-painter";
@@ -15,7 +16,8 @@ export interface IconTools {
 }
 
 export interface IconPainter {
-  paint: (canvas: Canvas2D, list: IconList, box: Box, density: number) => boolean; // false: no icon is in the box
+  // false: no icon is in the box. For hold, see shrink in tile-painter; with a frame the canvas is drawn on in pixels
+  paint: (canvas: Canvas2D, list: IconList, box: Box, density: number, hold?: number, frame?: Frame) => boolean;
   forget: (symbol: string) => void; // its drawing changed
 }
 
@@ -86,14 +88,19 @@ export function createIconPainter({ getDrawing, createPath, createCanvas }: Icon
     return sizes.get(size)!;
   }
 
-  function paint(canvas: Canvas2D, list: IconList, box: Box, density: number): boolean {
+  function paint(canvas: Canvas2D, list: IconList, box: Box, density: number, hold = 1, frame?: Frame): boolean {
+    const origin = frame ?? { x: 0, y: 0, density: 1 };
     let painted = false;
     for (const at of getIconsIn(list, box)) {
       const symbol = list.symbols[list.places[at]];
       const drawing = getDrawing(symbol);
       if (!drawing?.parts.length) continue;
-      const [x, y, size] = [list.places[at + 1], list.places[at + 2], list.places[at + 3]];
-      const side = getPictureSize(size * density);
+      const listed = list.places[at + 3];
+      const side = getPictureSize(listed * hold * density);
+      const size = listed * hold * origin.density;
+      const inset = (listed * origin.density - size) / 2; // an icon is placed by its middle, and a smaller one too
+      const x = (list.places[at + 1] - origin.x) * origin.density + inset;
+      const y = (list.places[at + 2] - origin.y) * origin.density + inset;
       if (side) canvas.drawImage(getPicture(symbol, drawing, side).canvas, x, y, size, size);
       else draw(canvas, symbol, drawing, x, y, size);
       painted = true;

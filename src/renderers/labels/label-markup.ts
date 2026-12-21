@@ -4,12 +4,21 @@ import type { Point } from "@/types/global";
 
 const lineGen = line<[number, number]>().curve(curveNatural);
 
-export function createLabelElements(label: LabelData, document: Document) {
+/** What a held label is scaled around, see holdSizes: its anchor, less what the style shifts the whole group by */
+function getOrigin({ anchor: [x, y], fontSize, pathPoints }: LabelData, groupStyle: string): string {
+  const [, right = "0", down = "0"] = groupStyle.match(/translate\(\s*(-?[\d.]+)em(?:\s*,\s*(-?[\d.]+)em)?/) ?? [];
+  const inText = 100 / ((!pathPoints?.length && fontSize) || 100); // an em of the group in the ones of the text
+  const subtract = (way: number, shift: string) => (+shift ? `calc(${way}px - ${+shift * inText}em)` : String(way));
+  return `${subtract(x, right)} ${subtract(y, down)}`;
+}
+
+export function createLabelElements(label: LabelData, document: Document, groupStyle = "") {
   const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
   text.id = label.id;
   text.dataset.labelType = label.type;
   text.dataset.id = String(label.entityId);
   if (label.dx || label.dy) text.setAttribute("transform", `translate(${label.dx || 0}, ${label.dy || 0})`);
+  text.setAttribute("transform-origin", getOrigin(label, groupStyle));
 
   const fontSize = `${label.fontSize ?? 100}%`;
 

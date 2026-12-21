@@ -3,12 +3,12 @@ import { Layers } from "@/components/layers";
 import { MapEntities } from "@/components/map-entities";
 import { Notes } from "@/components/notes";
 import { highlightEmblemElement } from "@/renderers/overlays/highlight";
+import { findTarget } from "@/renderers/tiles/line-finder";
 import type { Point } from "@/types/global";
 import {
   convertTemperature,
   findEl,
   getCellPopulation,
-  getComposedPath,
   getFriendlyHeight,
   getFriendlyPrecipitation,
   getPointer,
@@ -37,7 +37,7 @@ let currentNoteId: string | null = null; // currently displayed note, to not rer
 export function showNotes(event: Event): void {
   if (findEl("notesEditor")) return;
 
-  const ref = MapEntities.resolveTarget(event.target instanceof Element ? event.target : null);
+  const ref = MapEntities.resolveTarget(findTarget(event));
   const id = ref && MapEntities.key(ref);
   const note = ref && Notes.get(ref);
 
@@ -74,14 +74,14 @@ function getPopulationTip(cellId: number): string {
 export function showMapTooltip(point: Point, event: Event, cellId: number, gridCellId: number): void {
   tip(""); // clear tip
 
-  const target = event.target as SVGElement;
-  const path = (event.composedPath ? event.composedPath() : getComposedPath(target)) as HTMLElement[];
-  if (!path[path.length - 8]) return;
+  const target = findTarget(event) as SVGElement;
+  const item = target.closest<SVGElement>("#viewbox > * > *"); // what a layer has the target in
+  if (!item) return;
 
-  const group = path[path.length - 7].id;
+  const group = item.parentElement!.id;
   const isLand = pack.cells.h[cellId] >= 20;
 
-  const elementTip = getElementTip({ group, target, event, path, cellId });
+  const elementTip = getElementTip({ group, target, event, item, cellId });
   if (elementTip !== undefined) {
     tip(elementTip);
     return;
@@ -94,7 +94,7 @@ interface TipContext {
   group: string;
   target: SVGElement;
   event: Event;
-  path: HTMLElement[];
+  item: SVGElement;
   cellId: number;
 }
 
@@ -102,7 +102,7 @@ interface TipContext {
  * Get the tooltip for the hovered element.
  * Returns undefined if the element is not interactive, so the layer tip is shown instead
  */
-function getElementTip({ group, target, event, path, cellId }: TipContext): string | undefined {
+function getElementTip({ group, target, event, item, cellId }: TipContext): string | undefined {
   const parent = target.parentNode as SVGElement;
   const burgElement = target.closest<SVGElement>("[data-label-type='burg'][data-id], #burgIcons [data-id]");
   if (burgElement) {
@@ -157,7 +157,7 @@ function getElementTip({ group, target, event, path, cellId }: TipContext): stri
   }
 
   if (group === "zones") {
-    const zoneId = Number(path[path.length - 8].dataset.id);
+    const zoneId = Number(item.dataset.id);
     const zone = pack.zones.find(zone => zone.i === zoneId);
     return zone?.name;
   }

@@ -1,6 +1,7 @@
 import { type D3ZoomEvent, interpolateZoom, select, type ZoomView, zoom, zoomIdentity, zoomTransform } from "d3";
+import { holdSizes } from "@/components/held-sizes";
 import { Layers } from "@/components/layers";
-import { isWindowCovered, setMapPictured, setViewportTransform, viewport } from "@/components/viewport";
+import { HELD_FROM, isWindowCovered, setMapPictured, setViewportTransform, viewport } from "@/components/viewport";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
 import { ensureEl, findEl } from "@/utils/nodeUtils";
 import { rn } from "@/utils/numberUtils";
@@ -10,7 +11,11 @@ const DEFAULT_SCALE_EXTENT: [number, number] = [1, 20];
 // surroundings, which are drawn as fine as the picture, stay few
 const PICTURE_REACH = { in: 4, out: 2 };
 const HELD_ID = "mapHeld"; // the copies of what a zoom in flight holds still
-const zoomBehavior = zoom<SVGSVGElement, unknown>().scaleExtent(DEFAULT_SCALE_EXTENT).interpolate(constrainedFlight);
+const PAN_ID = "mapPan"; // the group around the map, which moves it
+const zoomBehavior = zoom<SVGSVGElement, unknown>()
+  .scaleExtent(DEFAULT_SCALE_EXTENT)
+  .wheelDelta(getWheelDelta)
+  .interpolate(constrainedFlight);
 
 interface View {
   scale: number;
@@ -23,6 +28,13 @@ export function applyZoomBehavior(): void {
   keepPointerUnits(map.node());
 }
 
+/** Doublings of the scale for a turn of the wheel: d3's own, and twice as many deep down, where the way is long */
+function getWheelDelta({ deltaY, deltaMode, ctrlKey }: WheelEvent): number {
+  const unit = deltaMode === 1 ? 0.05 : deltaMode ? 1 : 0.002;
+  const pace = ctrlKey ? 10 : viewport.scale > HELD_FROM ? 2 : 1; // with ctrl it is a pinch, which follows the fingers
+  return -deltaY * unit * pace;
+}
+
 let frameId: number | null = null;
 let landingFrameId: number | null = null;
 let pendingScaleChange = false;
@@ -30,6 +42,7 @@ let pendingPositionChange = false;
 let isViewChanged = false;
 let pictured: View | null = null; // the view the map on screen is drawn for, while a zoom in flight scales it
 let sharpenFrameId = 0;
+const drawnViews = new WeakMap<Element, View>(); // none for a map just loaded
 const moving = new WeakMap<Element, Animation>(); // the still animations that mark elements as moving
 
 function onZoom(event: D3ZoomEvent<SVGSVGElement, unknown>): void {
@@ -64,8 +77,8 @@ function handleZoomPerFrame(isLanding = false): void {
   pendingPositionChange = false;
   if (!didScaleChange && !didPositionChange && !(isLanding && pictured)) return;
 
-  markMapMoving(); // a map loaded since is another element
   if (isLanding || !scalePicture(didScaleChange)) drawView(didScaleChange || pictured !== null);
+  markMapMoving(); // a map loaded since is another element
 
   if (didPositionChange) Layers.draw("coordinates");
 
@@ -77,15 +90,66 @@ function handleZoomPerFrame(isLanding = false): void {
 /** Draw the map for the view */
 function drawView(didScaleChange: boolean): void {
   dropPicture();
-  ensureEl<SVGGElement>("viewbox").setAttribute(
-    "transform",
-    `translate(${viewport.x} ${viewport.y}) scale(${viewport.scale})`
-  );
+  const [pan, viewbox] = [getPan(), ensureEl<SVGGElement>("viewbox")];
+  const [shift, scale] = [writePan(viewport), `scale(${viewport.scale})`];
+  const isDeep = viewport.scale > HELD_FROM;
+  pan.toggleAttribute("data-deep", isDeep);
+  writeTransform(pan, isDeep ? shift : `${shift} ${scale}`);
+  writeTransform(viewbox, isDeep ? scale : null);
+  drawnViews.set(ensureEl<SVGSVGElement>("map"), { scale: viewport.scale, x: viewport.x, y: viewport.y });
   if (!didScaleChange) return;
+
+  holdSizes(true);
 
   sharpen();
   Layers.draw("scaleBar");
   if (options.map.labels.resizeOnZoom) applyLabelsZoomSize();
+}
+
+const FAR = 2 ** 16; // pixels
+
+/**
+ * A browser reads the numbers of an attribute in 24 bits: deep in the map a pan would go by half pixels. A long way is
+ * written as two, a round one and the rest, which the browser adds up exactly
+ */
+export function writePan({ x, y }: Pick<View, "x" | "y">): string {
+  const [farX, farY] = [x, y].map(way => Math.trunc(way / FAR) * FAR);
+  const far = farX || farY ? `translate(${farX} ${farY}) ` : "";
+  return `${far}translate(${x - farX} ${y - farY})`;
+}
+
+function writeTransform(element: Element, transform: string | null): void {
+  if (transform === null) element.removeAttribute("transform");
+  else if (element.getAttribute("transform") !== transform) element.setAttribute("transform", transform);
+}
+
+/**
+ * The map is moved by a group around it, made here and kept out of files. Deep in the map the group pans it and the map
+ * scales itself: a browser counts the tiles of a layer in the units of the first thing drawn in it, and a map unit
+ * covers the screen many times over there. So the group starts with an empty drawing as large as any map, in pixels.
+ * Further up it does both: were the two apart, Chromium would work out the layers again on every frame of a pan
+ */
+function getPan(): Element {
+  const viewbox = ensureEl<SVGGElement>("viewbox");
+  if (viewbox.parentElement?.id === PAN_ID) return viewbox.parentElement;
+  const pan = document.createElementNS("http://www.w3.org/2000/svg", "g");
+  pan.id = PAN_ID;
+  viewbox.replaceWith(pan);
+  pan.innerHTML = `<rect width="${2 ** 25}" height="${2 ** 25}" fill="none" pointer-events="none"/>`;
+  pan.append(viewbox);
+  return pan;
+}
+
+/** A copy of the map as it is drawn for the view right now, with nothing in it that is for the screen alone */
+export function copyMap(): SVGSVGElement {
+  landZoom();
+  const copy = ensureEl<SVGSVGElement>("map").cloneNode(true) as SVGSVGElement;
+  const [pan, viewbox] = [copy.querySelector(`#${PAN_ID}`), copy.querySelector("#viewbox")];
+  if (!pan || !viewbox) return copy;
+  const transforms = [pan, viewbox].map(group => group.getAttribute("transform")).filter(Boolean);
+  if (transforms.length) viewbox.setAttribute("transform", transforms.join(" "));
+  pan.replaceWith(viewbox);
+  return copy;
 }
 
 /**
@@ -122,12 +186,12 @@ function markMoving(element: Element, isOn: boolean): void {
   }
 }
 
-/** The map and the group that pans it are marked as moving while the zoom is smooth */
+/** The map and the group that moves it are marked as moving while the zoom is smooth */
 export function markMapMoving(isOn = options.app.performance.zoom === "smooth"): void {
-  for (const id of ["map", "viewbox"]) {
-    const element = findEl(id);
-    if (element) markMoving(element, isOn);
-  }
+  const map = findEl("map");
+  if (!map) return;
+  markMoving(map, isOn);
+  markMoving(getPan(), isOn);
 }
 
 /**
@@ -138,17 +202,18 @@ export function markMapMoving(isOn = options.app.performance.zoom === "smooth"):
  */
 function scalePicture(didScaleChange: boolean): boolean {
   if (options.app.performance.zoom !== "smooth" || !isWindowCovered() || !(pictured || didScaleChange)) return false;
-  const drawn = pictured ?? readDrawnView();
+  const map = ensureEl<SVGSVGElement>("map");
+  const drawn = pictured ?? drawnViews.get(map) ?? { scale: 1, x: 0, y: 0 };
   const stretch = viewport.scale / drawn.scale;
   if (stretch > PICTURE_REACH.in || stretch < 1 / PICTURE_REACH.out) return false;
 
-  const map = ensureEl<SVGSVGElement>("map");
   if (!pictured) holdOverlays(map);
   pictured = drawn;
   setMapPictured(true);
 
   const [x, y] = [viewport.x - stretch * drawn.x, viewport.y - stretch * drawn.y];
   map.style.transform = `translate(${x}px, ${y}px) scale(${stretch})`;
+  if (didScaleChange) holdSizes(false);
   return true;
 }
 
@@ -185,17 +250,8 @@ function dropPicture(): void {
   document.documentElement.removeAttribute("data-map-pictured");
 }
 
-const getOverlays = (map: SVGSVGElement) => map.querySelectorAll<SVGElement>(":scope > :not(defs, #viewbox)");
-
-/** The view the map on screen is drawn for: the transform written here, none on a map just loaded */
-function readDrawnView(): View {
-  const numbers =
-    findEl("viewbox")
-      ?.getAttribute("transform")
-      ?.match(/-?[\d.]+(?:e-?\d+)?/g) ?? [];
-  const [x = 0, y = 0, scale = 1] = numbers.map(Number);
-  return { scale, x, y };
-}
+const getOverlays = (map: SVGSVGElement) =>
+  map.querySelectorAll<SVGElement>(`:scope > :not(defs, #viewbox, #${PAN_ID})`);
 
 /** d3 finds the pointer through the map element: the answer stays in screen units while the element is scaled */
 function keepPointerUnits(map: SVGSVGElement | null): void {

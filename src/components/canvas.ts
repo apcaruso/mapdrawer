@@ -5,6 +5,7 @@ import { constrainZoom, setTranslateExtent, setZoomExtent } from "@/components/z
 import { fitLegendBox } from "@/renderers/draw-legend";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
 import { findEl } from "@/utils/nodeUtils";
+import { getMetersInMapUnit } from "@/utils/unitUtils";
 
 /** Resize everything that covers the whole map to the graph extent */
 export function applyGraphSize(): void {
@@ -21,6 +22,16 @@ export function applyGraphSize(): void {
   select("#deftemp").select("mask#water > rect").attr("width", width).attr("height", height);
 }
 
+const MIN_DEEPEST_ZOOM = 20;
+const MAX_MAP_PIXELS = 2 ** 23; // a browser draws with numbers of 24 bits: a map wider than this on screen trembles
+
+/** How far a map is zoomed in: down to a metre a pixel, where a house is some pixels wide */
+export function getDeepestZoom(): number {
+  const { width, height } = options.map.graph;
+  const deepest = Math.min(getMetersInMapUnit(), MAX_MAP_PIXELS / Math.max(width, height));
+  return Math.max(MIN_DEEPEST_ZOOM, Math.floor(deepest));
+}
+
 /**
  * The zoom floor is the scale at which the map covers the viewport, derived from the two of them:
  * a map larger than the window zooms out until it fits, a smaller one in until it covers. It is
@@ -32,10 +43,13 @@ export function applyZoomExtent(): void {
   const cover = Math.ceil(Math.max(viewport.width / width, viewport.height / height) * 1000) / 1000;
 
   Options.set(o => (o.app.zoomExtent.min = cover));
-  const input = findEl<HTMLInputElement>("zoomExtentMin");
-  if (input) input.value = String(cover);
+  const deepest = options.app.zoomExtent.max ?? getDeepestZoom();
+  for (const [id, value] of Object.entries({ zoomExtentMin: cover, zoomExtentMax: deepest })) {
+    const input = findEl<HTMLInputElement>(id);
+    if (input) input.value = String(value);
+  }
 
-  setZoomExtent(cover, options.app.zoomExtent.max);
+  setZoomExtent(cover, deepest);
   constrainZoom(); // d3 applies a new extent to gestures only; the current view has to be pulled in
 }
 

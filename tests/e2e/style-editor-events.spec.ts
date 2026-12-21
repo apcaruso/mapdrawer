@@ -51,9 +51,7 @@ async function openStyleElement(
 }
 
 async function currentScale(page: Page): Promise<number> {
-  const transform = await page.locator("#viewbox").getAttribute("transform");
-  const match = transform?.match(/scale\(([^)]+)\)/);
-  return match ? parseFloat(match[1]) : 1;
+  return page.locator("#viewbox").evaluate(viewbox => (viewbox as unknown as SVGGraphicsElement).getScreenCTM()!.a);
 }
 
 test.describe("style editor events drive the store", () => {

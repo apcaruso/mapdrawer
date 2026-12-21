@@ -4,6 +4,7 @@ import { Controllers } from "@/controllers";
 import type { LabelType } from "@/generators/labels-generator";
 import { dragLegendBox } from "@/renderers/draw-legend";
 import { findReliefIconAt } from "@/renderers/draw-relief-icons";
+import { findTarget } from "@/renderers/tiles/line-finder";
 import { debounce } from "@/utils/commonUtils";
 import { attachDragToMove } from "./drag-move";
 import { handleMouseMove } from "./map-tooltip";
@@ -57,6 +58,9 @@ const GREAT_EDITORS: Record<string, Opener> = {
 
 /** Handle a click on the map: open the editor for the clicked element */
 function onClick(event: MouseEvent): void {
+  const found = findTarget(event);
+  if (found && found !== event.target) return void found.dispatchEvent(new MouseEvent("click", event));
+
   const target = event?.target as SVGElement | null;
   const parent = target?.parentElement as SVGElement | null;
   const grand = parent?.parentElement as SVGElement | null;

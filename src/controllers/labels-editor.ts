@@ -5,7 +5,7 @@ import { MapEntities } from "@/components/map-entities";
 import { Notes } from "@/components/notes";
 import { showMainTip, tip } from "@/components/tooltips";
 import { applyDefaultViewboxEvents } from "@/components/viewbox-events";
-import { viewport } from "@/components/viewport";
+import { getHold, viewport } from "@/components/viewport";
 import { Controllers } from "@/controllers";
 import type { Label, LabelType } from "@/generators/labels-generator";
 import { UNNAMED_ROUTE } from "@/generators/routes-generator";
@@ -338,12 +338,13 @@ function addInterimControlPoint(this: SVGPathElement, event: any): void {
 }
 
 function dragLabel(this: SVGElement, event: D3DragEvent<SVGGElement, unknown, unknown>) {
-  const dx0 = (label.dx || 0) - event.x;
-  const dy0 = (label.dy || 0) - event.y;
+  const hold = getHold(viewport.scale); // the label is drawn smaller by this, and so is how far it is moved
+  const dx0 = (label.dx || 0) - event.x / hold;
+  const dy0 = (label.dy || 0) - event.y / hold;
 
   event.on("drag", (dragEvent: D3DragEvent<SVGGElement, unknown, unknown>) => {
-    label.dx = rn(dx0 + dragEvent.x, 2);
-    label.dy = rn(dy0 + dragEvent.y, 2);
+    label.dx = rn(dx0 + dragEvent.x / hold, 2);
+    label.dy = rn(dy0 + dragEvent.y / hold, 2);
     const transform = `translate(${label.dx}, ${label.dy})`;
     this.setAttribute("transform", transform);
     select("#debug #controlPoints").attr("transform", transform);

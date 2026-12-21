@@ -1,4 +1,5 @@
 import { Layers } from "@/components/layers";
+import { getHold } from "@/components/viewport";
 import type { LabelGroup, LabelType } from "@/generators/labels-generator";
 import type { LabelData } from "@/renderers/labels/labels";
 import { Scene, ViewportLayers, type ViewportRenderContext } from "@/renderers/viewport/viewport-renderer";
@@ -80,7 +81,7 @@ function materializeLabel(label: LabelData, context: ViewportRenderContext): voi
 }
 
 function materialize(label: LabelData, group: Element, textPaths: Element): void {
-  const { text, path } = createLabelElements(label, group.ownerDocument);
+  const { text, path } = createLabelElements(label, group.ownerDocument, group.getAttribute("style") ?? "");
   if (path) textPaths.appendChild(path);
   group.appendChild(text);
 }
@@ -128,8 +129,9 @@ function isGroupVisible({ group, bounds }: { group: LabelGroup; bounds: Viewport
 
 function isLabelVisible(bounds: ViewportRenderContext["bounds"], label: LabelData): boolean {
   if (label.hidden) return false;
-  const x = label.anchor[0] + (label.dx || 0);
-  const y = label.anchor[1] + (label.dy || 0);
+  const hold = getHold(bounds.scale);
+  const x = label.anchor[0] + (label.dx || 0) * hold;
+  const y = label.anchor[1] + (label.dy || 0) * hold;
   return x >= bounds.x0 && x <= bounds.x1 && y >= bounds.y0 && y <= bounds.y1;
 }
 

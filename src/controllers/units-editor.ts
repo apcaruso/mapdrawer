@@ -1,4 +1,5 @@
 // The Units Editor: the distance, altitude, temperature and population scales a map is read in
+import { applyZoomExtent } from "@/components/canvas";
 import { closeDialogs, destroyDialog } from "@/components/dialog/dialog-helpers";
 import { Layers } from "@/components/layers";
 import { Pins } from "@/components/pins";
@@ -281,6 +282,7 @@ function askForCustomUnit(select: HTMLInputElement, kind: "distance" | "height")
 
 /** Everything measured in distance units: the scale bar and the grid size the Style tab reports */
 function redrawDistances(): void {
+  applyZoomExtent(); // how far the map is zoomed in depends on how much ground it covers
   Layers.draw("scaleBar");
   calculateFriendlyGridSize();
 }

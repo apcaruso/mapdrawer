@@ -18,6 +18,7 @@ vi.mock("@/components/zoom", () => ({
 vi.mock("@/components/canvas", () => ({
   applyZoomExtent: vi.fn(),
   fitMapToScreen: vi.fn(),
+  getDeepestZoom: () => 4000,
   setViewport: vi.fn()
 }));
 vi.mock("@/components/options/io-panes", () => ({
@@ -202,7 +203,7 @@ describe("options tab bindings", () => {
   it("normalizes zoom endpoints together on change", () => {
     control("zoomExtentMax").value = "10";
     edit(control("zoomExtentMin"), "15");
-    expect(options.app.zoomExtent).toEqual({ min: 1, max: 20 });
+    expect(options.app.zoomExtent).toEqual({ min: 1, max: null });
     control("zoomExtentMin").dispatchEvent(new Event("change", { bubbles: true }));
 
     expect(options.app.zoomExtent).toEqual({ min: 10, max: 15 });
@@ -210,6 +211,15 @@ describe("options tab bindings", () => {
     expect(control("zoomExtentMax").value).toBe("15");
     expect(setZoomExtent).toHaveBeenCalledExactlyOnceWith(10, 15);
     expect(setMapZoom).toHaveBeenCalledExactlyOnceWith(15);
+  });
+
+  it("keeps no ceiling of the zoom where it is the deepest the map goes to", () => {
+    expect(control("zoomExtentMax").value).toBe("4000");
+    edit(control("zoomExtentMax"), "50", "change");
+    expect(options.app.zoomExtent.max).toBe(50);
+    edit(control("zoomExtentMax"), "9000", "change");
+    expect(options.app.zoomExtent.max).toBeNull();
+    expect(control("zoomExtentMax").value).toBe("4000");
   });
 
   it("keeps theme controls and the displayed palette consistent", () => {

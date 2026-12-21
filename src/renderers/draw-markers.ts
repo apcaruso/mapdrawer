@@ -1,4 +1,5 @@
 import { Layers } from "@/components/layers";
+import { getHold } from "@/components/viewport";
 import type { Marker } from "@/generators/markers-generator";
 import { Tiles } from "@/renderers/tiles/tiles";
 import { ViewportLayers, type ViewportRenderContext } from "@/renderers/viewport/viewport-renderer";
@@ -76,7 +77,8 @@ function reconcileMarkers({ root, bounds }: ViewportRenderContext): void {
     const { x, y, size } = getMarkerGeometry(marker, rescale, bounds.scale);
     if (!edited && (x > bounds.x1 || y > bounds.y1 || x + size < bounds.x0 || y + size < bounds.y0)) continue;
     const element = drawMarker(marker, known.get(`marker${marker.i}`));
-    for (const [name, value] of Object.entries({ width: size, height: size, x, y })) {
+    const origin = `${marker.x} ${marker.y}`; // see holdSizes
+    for (const [name, value] of Object.entries({ width: size, height: size, x, y, "transform-origin": origin })) {
       if (element.getAttribute(name) !== String(value)) element.setAttribute(name, String(value));
     }
     if (edited) selected = element;
@@ -99,8 +101,10 @@ function drawMarker(marker: Marker, known: Element | undefined): Element {
 }
 
 function getMarkerGeometry({ x, y, size = 30 }: Marker, rescale: number, scale: number) {
-  const zoomSize = rescale ? Math.max(rn(size / 5 + 24 / scale, 2), 1) : size;
-  return { x: rn(x - zoomSize / 2, 1), y: rn(y - zoomSize, 1), size: zoomSize };
+  const hold = getHold(scale);
+  const digits = 1 + Math.max(0, Math.ceil(Math.log10(scale))); // a tenth of a pixel at least
+  const zoomSize = rn((rescale ? Math.max(rn(size / 5 + 24 / scale, 2), 1) : size) * hold, digits + 1);
+  return { x: rn(x - zoomSize / 2, digits), y: rn(y - zoomSize, digits), size: zoomSize };
 }
 
 function getMarkerContent({ icon, dx = 50, dy = 50, px = 12, pin, fill, stroke }: Marker): string {

@@ -4,7 +4,7 @@ import { type Box, intersects, pad } from "./path-geometry";
 export const TILE_SIZE = 512; // pixels of a tile side
 export const GUTTER = 1; // pixels a tile is painted past each side: neighbours overlap, so no seam shows between them
 const STRETCH = 1.15; // how far a tile may be enlarged on screen before the next level takes over
-const MAX_LEVEL = 10;
+const MAX_LEVEL = 14;
 
 export interface Tile {
   level: number;

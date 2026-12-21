@@ -180,6 +180,9 @@ export function getKmInDistanceUnit(): number {
   return KM_IN_DISTANCE_UNIT[getDistanceUnit()] ?? 0;
 }
 
+/** How much ground a map unit covers: a pixel of the map at scale 1 */
+export const getMetersInMapUnit = (): number => options.map.units.distance.scale * (getKmInDistanceUnit() || 1) * 1000;
+
 /** How many user distance units make a kilometer, 1 for unknown (custom) units */
 export function getDistanceUnitRatio(): number {
   const km = getKmInDistanceUnit();

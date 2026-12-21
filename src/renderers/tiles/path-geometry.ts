@@ -115,12 +115,15 @@ function reach(x: number, y: number): void {
   if (y > segment.y1) segment.y1 = y;
 }
 
+const knots = [0, 0, 0, 0]; // the control points of the curve being visited
+const end = [0, 0]; // where the piece being visited ends
+
 type Visit = (command: number, from: number, to: number, pen: Readonly<Pen>) => void;
 
 /**
  * Follow d[from, to) piece by piece, moving the pen along. A visit gets the command, where its numbers are and the pen
- * before the piece; `segment` holds the box. False on a command it cannot follow: arcs, smooth cubic curves and moves
- * that count from the pen
+ * before the piece; `segment`, `knots` and `end` hold its box and its points. False on a command it cannot follow: arcs, smooth
+ * cubic curves and moves that count from the pen
  */
 function walk(d: string, from: number, to: number, pen: Pen, visit?: Visit): boolean {
   let i = skip(d, from, to);
@@ -152,11 +155,14 @@ function walk(d: string, from: number, to: number, pen: Pen, visit?: Visit): boo
           nextX = Number.isNaN(bendX) ? x : 2 * x - bendX;
           nextY = Number.isNaN(bendX) ? y : 2 * y - bendY;
           reach(nextX, nextY);
+          [knots[0], knots[1]] = [nextX, nextY];
         }
+        const first = command === T ? 2 : 0;
         for (let n = 0; n < arity; n += 2) {
           x = fromX + readNumber(d, n ? cursor : i, to);
           y = fromY + readNumber(d, cursor, to);
           reach(x, y);
+          if (first + n < 4) [knots[first + n], knots[first + n + 1]] = [x, y];
           if (command === Q && n === 0) {
             nextX = x;
             nextY = y;
@@ -166,6 +172,7 @@ function walk(d: string, from: number, to: number, pen: Pen, visit?: Visit): boo
       if (Number.isNaN(x) || Number.isNaN(y)) return false;
       if (arity) i = cursor;
       reach(x, y);
+      [end[0], end[1]] = [x, y];
       bendX = nextX;
       bendY = nextY;
 
@@ -217,6 +224,28 @@ export function getRings(d: string): Ring[] | undefined {
     if (box.x0 <= box.x1) rings.push({ d: ring, box }); // a lone move draws nothing
   }
   return rings;
+}
+
+/** An outline as numbers, PIECE of them for each line or curve: its start, two control points and its end */
+export interface Track {
+  pieces: Float64Array;
+  isClosed: boolean;
+}
+
+export const PIECE = 8;
+
+/** What an outline is made of. A line has no control points: the first is not a number. Undefined for one not followed */
+export function getTrack(ring: string): Track | undefined {
+  const numbers: number[] = [];
+  const third = (from: number, bend: number) => from + ((bend - from) * 2) / 3; // the same curve as a cubic one
+  const add: Visit = (command, _from, _to, { x, y }) => {
+    const [a, b, c, d] = knots;
+    if (command === C) numbers.push(x, y, a, b, c, d, ...end);
+    else if (command !== Q && command !== T) numbers.push(x, y, Number.NaN, 0, 0, 0, ...end);
+    else numbers.push(x, y, third(x, a), third(y, b), third(end[0], a), third(end[1], b), ...end);
+  };
+  if (!walk(ring, 0, ring.length, newPen(), add)) return undefined;
+  return { pieces: Float64Array.from(numbers), isClosed: /z\s*$/i.test(ring) };
 }
 
 /** The box a path lies in: null for an empty one, undefined for one this cannot follow */

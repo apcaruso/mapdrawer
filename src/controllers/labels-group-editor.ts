@@ -150,8 +150,8 @@ function createRow(group: LabelGroup, isNew = false, labelCount = 0): string {
       <td data-tip="${modeTip}"><select name="mode" ${modeApplicable ? "" : "disabled"}>
         ${modes.map(mode => `<option value="${mode}" ${(group.mode || "auto") === mode ? "selected" : ""}>${mode}</option>`).join("")}
       </select></td>
-      <td data-tip="Minimum zoom to show the group, leave empty for no limit"><input type="number" name="zoom-min" min="0.01" max="200" step=".01" value="${group.zoom.min ?? ""}"></td>
-      <td data-tip="Maximum zoom to show the group, leave empty for no limit"><input type="number" name="zoom-max" min="0.01" max="200" step=".01" value="${group.zoom.max ?? ""}"></td>
+      <td data-tip="Minimum zoom to show the group, leave empty for no limit"><input type="number" name="zoom-min" min="0.01" step=".01" value="${group.zoom.min ?? ""}"></td>
+      <td data-tip="Maximum zoom to show the group, leave empty for no limit"><input type="number" name="zoom-max" min="0.01" step=".01" value="${group.zoom.max ?? ""}"></td>
       <td data-tip="Layer that must be toggled on for this group to be shown"><select name="dependency">
         <option value="">none</option>
         ${layers.map(id => `<option value="${id}" ${group.layerDependency === id ? "selected" : ""}>${id}</option>`).join("")}

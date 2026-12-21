@@ -1,10 +1,11 @@
 // A worker of the tile engine: it keeps the shapes and surfaces it is sent and paints the tiles it is asked for
 import { type IconList, isIconList } from "./icon-list";
 import { createIconPainter } from "./icon-painter";
-import { type Box, getLineIn, getRings, intersects, type Ring } from "./path-geometry";
+import { type Frame, getStarts, traceArea, traceDashes, traceLine } from "./local-path";
+import { type Box, getLineIn, getRings, getTrack, intersects, type Ring, type Track } from "./path-geometry";
 import type { Drawing } from "./symbol-drawing";
 import type { MapSize, Tile } from "./tile-grid";
-import { type Canvas2D, type Outline, type PaintOp, paintTile } from "./tile-painter";
+import { type Canvas2D, type IconOp, type Outline, type PaintOp, paintTile } from "./tile-painter";
 
 /** what an op names: an outline as path data, or icons at their places */
 export type Shape = string | IconList;
@@ -13,7 +14,7 @@ export type TileMessage =
   | { type: "shapes"; shapes: [id: string, shape: Shape | null][] } // null: the shape is gone
   | { type: "symbols"; symbols: [id: string, drawing: Drawing][] }
   | { type: "surface"; id: string; ops: PaintOp[] | null }
-  | { type: "paint"; job: number; surface: string; tile: Tile; map: MapSize };
+  | { type: "paint"; job: number; surface: string; tile: Tile; map: MapSize; hold: number };
 
 export interface TileReply {
   job: number;
@@ -23,6 +24,8 @@ export interface TileReply {
 
 interface RingOutline extends Outline {
   ring?: Ring; // none for a path that cannot be split
+  track?: Track; // made for the first tile that is painted in pixels of its own, likewise the starts
+  starts?: Float64Array;
 }
 
 const shapes = new Map<string, { d: Shape; outlines?: RingOutline[] }>();
@@ -53,25 +56,54 @@ function getLine(id: string, box: Box, isDashed: boolean): Path2D | null {
   return line;
 }
 
+/** the outlines of a shape that reach the box, drawn in the pixels of the frame */
+function trace(
+  id: string,
+  box: Box,
+  { x, y, density }: Frame,
+  draw: (track: Track, outline: RingOutline, path: Path2D) => boolean
+): Path2D | null {
+  const path = new Path2D();
+  let isDrawn = false;
+  for (const outline of getOutlines(id)) {
+    if (!intersects(outline.box, box)) continue;
+    if (outline.ring) outline.track ??= getTrack(outline.ring.d);
+    if (outline.track) {
+      if (draw(outline.track, outline, path)) isDrawn = true;
+      continue;
+    }
+    path.addPath(outline.path, new DOMMatrix([density, 0, 0, density, -x * density, -y * density]));
+    isDrawn = true;
+  }
+  return isDrawn ? path : null;
+}
+
+const getLocalArea = (id: string, box: Box, frame: Frame): Path2D | null =>
+  trace(id, box, frame, (track, _, path) => traceArea(track, box, frame, path));
+
+const getLocalLine = (id: string, box: Box, frame: Frame, dash: number[]): Path2D | null =>
+  trace(id, box, frame, (track, outline, path) => {
+    if (!dash.length) return traceLine(track, box, frame, path);
+    outline.starts ??= getStarts(track);
+    return traceDashes(track, outline.starts, dash, box, frame, path);
+  });
+
 // painted on the processor: the graphics card is left to the page, and the pixels are read back to make the image
 const createCanvas = (size: number): Canvas2D =>
   new OffscreenCanvas(size, size).getContext("2d", { willReadFrequently: true })!;
 
 const icons = createIconPainter({ getDrawing: id => symbols.get(id), createPath: d => new Path2D(d), createCanvas });
 
-function paintIcons(canvas: Canvas2D, id: string, box: Box, density: number): boolean {
+function paintIcons(canvas: Canvas2D, { icons: id, hold }: IconOp, box: Box, density: number, frame?: Frame): boolean {
   const list = shapes.get(id)?.d;
-  return isIconList(list) && icons.paint(canvas, list, box, density);
+  return isIconList(list) && icons.paint(canvas, list, box, density, hold, frame);
 }
 
-async function paint(surface: string, tile: Tile, map: MapSize): Promise<string | null> {
-  const painted = paintTile(surfaces.get(surface) ?? [], tile, map, {
-    getOutlines,
-    getLine,
-    paintIcons,
-    createPath: () => new Path2D(),
-    createCanvas
-  });
+const createPath = () => new Path2D();
+const painter = { getOutlines, getLine, getLocalArea, getLocalLine, paintIcons, createPath, createCanvas };
+
+async function paint(surface: string, tile: Tile, map: MapSize, hold: number): Promise<string | null> {
+  const painted = paintTile(surfaces.get(surface) ?? [], tile, map, painter, hold);
   if (!painted) return null;
   return URL.createObjectURL(await (painted.canvas as OffscreenCanvas).convertToBlob({ type: "image/png" }));
 }
@@ -89,7 +121,7 @@ addEventListener("message", async ({ data }: MessageEvent<TileMessage>) => {
   } else {
     const reply: TileReply = { job: data.job, url: null };
     try {
-      reply.url = await paint(data.surface, data.tile, data.map);
+      reply.url = await paint(data.surface, data.tile, data.map, data.hold);
     } catch (error) {
       reply.error = String(error);
     }

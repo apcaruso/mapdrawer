@@ -84,21 +84,51 @@ iframe {
 /* the map is a layer of its own, and so is the svg: a pan moves the first and a zoom in flight scales the second,
    with nothing drawn again. The hints stay on at rest, as putting one on draws everything once more */
 [data-smooth-zoom] #map,
-[data-smooth-zoom] #viewbox {
+[data-smooth-zoom] #mapPan {
   will-change: transform, opacity;
 }
 
 /* a layer hinted to move is kept as it was last drawn, whatever its scale since. For a frame after a zoom has landed
    the hint is off, and the map is drawn sharp at its new scale; the other hint keeps the layers meanwhile */
 [data-smooth-zoom][data-zoom-landed] #map,
-[data-smooth-zoom][data-zoom-landed] #viewbox {
+[data-smooth-zoom][data-zoom-landed] #mapPan {
   will-change: opacity;
 }
 
+/* what has the map counted in pixels, see getPan */
+#mapPan:not([data-deep]) > rect {
+  display: none;
+}
+
 /* the burg icons are a layer of their own: they come and go by the hundred as the map moves, and past some 250
-   changes in one frame a browser draws again the whole layer they are in. Theirs is cheap to draw, the map is not */
-[data-smooth-zoom] #icons {
+   changes in one frame a browser draws again the whole layer they are in. Theirs is cheap to draw, the map is not.
+   Deep in the map they are few, and a layer of theirs would be counted in map units */
+[data-smooth-zoom] #mapPan:not([data-deep]) #icons {
   will-change: opacity;
+}
+
+/* deep in the map what has a size of its own, and not one of the land, stays as large on screen: each thing is scaled
+   around the place it is for. Markers are drawn at that size, and scaled in flight alone. See getHold */
+[data-held] :is(#terrain use, #burgIcons use, #anchors use, #labels text, #emblems use, #armies > g > g, #goodsIcons > g, #goodsBurgs > g),
+[data-held] :is(#ruler, #prec, #tempLabels) text,
+[data-held] :is(#ruler, #prec) circle,
+[data-held] #population line,
+[data-held] #tradeAnimation > g > *,
+[data-held] #debug circle:not(.lineCircle) {
+  scale: var(--hold);
+}
+
+[data-held] :is(:is(#ruler, #prec, #debug) circle, :is(#prec, #tempLabels) text, #population line) {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+[data-held] #population line {
+  transform-origin: bottom;
+}
+
+[data-map-pictured] [data-held] #markers > svg {
+  scale: calc(var(--hold) / var(--hold-drawn));
 }
 
 /* a map scaled past the window would stretch what the page can scroll to, and the browser would work the layers of
@@ -118,7 +148,7 @@ iframe {
 }
 
 /* what else is not part of the map is held still as a copy above it, and hidden in the map scaled under it */
-[data-map-pictured] #map > :not(defs, #viewbox, #vignette) {
+[data-map-pictured] #map > :not(defs, #mapPan, #vignette) {
   visibility: hidden;
 }
 
@@ -210,6 +240,30 @@ a {
 
 [data-tiles-hit="fill"] > :not(.tiles, [data-lake-embellishment]) {
   pointer-events: fill;
+}
+
+/* deep in the map these lines are found by line-finder.ts: a browser would take seconds */
+[data-held] [data-tiles-hit="stroke"] > :not(.tiles) {
+  pointer-events: none;
+}
+
+/* the one shown while it is edited or pointed at in a list has a size on screen, as in its tiles. Not dashed: a
+   browser would lay out the millions of dashes of the whole of it */
+[data-held] [data-tiles-hit="stroke"] > :is([data-shaped], [stroke]) {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 4px;
+  stroke-dasharray: none;
+}
+
+/* lines over the map, and a grid: the dashes of the grid would be millions as well */
+[data-held] :is(#debug :is(path, polygon), #tradeAnimation > path) {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 2px;
+  stroke-dasharray: none;
+}
+
+[data-held] #coordinateGrid path {
+  stroke-dasharray: none;
 }
 
 /* the waves and the coastal bands stay in their group under its tiles, unseen: a file is written from them */

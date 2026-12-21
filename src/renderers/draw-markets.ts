@@ -1,5 +1,6 @@
 import { color, curveBasisClosed, line } from "d3";
 import { Layers } from "@/components/layers";
+import { getHold, viewport } from "@/components/viewport";
 import { boundsIntersect, ViewportLayers, type ViewportRenderContext } from "@/renderers/viewport/viewport-renderer";
 import type { PackedGraph } from "@/types/PackedGraph";
 import { rn } from "@/utils/numberUtils";
@@ -57,9 +58,11 @@ function reconcileMarkets({ root, bounds }: ViewportRenderContext): void {
   if (sourcePack !== pack || sourceMarkets !== pack.cells.market) buildTerritories();
 
   const { size, fontSize: baseFont, icon } = styles.markets.options;
-  const radius = Math.max(rn(size + 1 / bounds.scale, 2), 2);
-  const fontSize = Math.max(rn(baseFont + 1 / bounds.scale, 2), 2);
-  const strokeWidth = rn(radius / 8, 2);
+  const hold = getHold(bounds.scale);
+  const toSize = (size: number) => rn(Math.max(rn(size + 1 / bounds.scale, 2), 2) * hold, hold < 1 ? 6 : 2);
+  const radius = toSize(size);
+  const fontSize = toSize(baseFont);
+  const strokeWidth = rn(radius / 8, hold < 1 ? 6 : 2);
   const padding = Math.max(radius + strokeWidth / 2, fontSize);
   const markup: string[] = [];
 
@@ -81,7 +84,7 @@ function reconcileMarkets({ root, bounds }: ViewportRenderContext): void {
     const territoryMarkup = showTerritory
       ? /*html*/ `<clipPath id="market-clip-${market.i}"><path d="${territory.path}"/></clipPath>
         <path class="fill" d="${territory.path}" fill="${fill}" stroke="none"/>
-        <path class="border" d="${territory.path}" fill="none" stroke="${stroke}" stroke-width="0.7" clip-path="url(#market-clip-${market.i})"/>`
+        <path class="border" d="${territory.path}" fill="none" stroke="${stroke}" stroke-width="${0.7 * hold}" clip-path="url(#market-clip-${market.i})"/>`
       : "";
     const centerMarkup = showCenter
       ? /*html*/ `<circle cx="${center.x}" cy="${center.y}" r="${radius}" fill="${fill}" fill-opacity="1" stroke="${stroke}" stroke-width="${strokeWidth}"/>
@@ -117,13 +120,14 @@ export function highlightMarketOn(marketId: number | string): void {
   twin.setAttribute("class", "highlight");
   twin.setAttribute("fill-opacity", "0.7");
   twin.setAttribute("stroke", "#d0240f");
-  twin.setAttribute("stroke-width", "1");
+  const width = getHold(viewport.scale);
+  twin.setAttribute("stroke-width", String(width));
   twin.setAttribute("pointer-events", "none");
   path.after(twin);
   twin.animate(
     [
       { fillOpacity: 0, strokeWidth: 0 },
-      { fillOpacity: 0.7, strokeWidth: 1 }
+      { fillOpacity: 0.7, strokeWidth: width }
     ],
     { duration: 1000 }
   );

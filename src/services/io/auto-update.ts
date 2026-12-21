@@ -1978,6 +1978,7 @@ export async function resolveVersionConflicts(mapVersion: string, data: string[]
       record.ocean.options.pattern = "";
       data[48] = JSON.stringify(record);
     }
+    Labels.liftZoomLimits(options.map.labels.groups);
   }
 }
 

@@ -1,9 +1,11 @@
 import { Layers } from "@/components/layers";
+import { getHold, viewport } from "@/components/viewport";
 import type { ReliefIcon } from "@/generators/relief-generator";
 import { getReliefTiles, type ReliefTile } from "@/renderers/relief-tiles";
 import { type Drawing, readSymbol } from "@/renderers/tiles/symbol-drawing";
 import { type SurfaceParams, Tiles } from "@/renderers/tiles/tiles";
 import { Scene, ViewportLayers, type ViewportRenderContext } from "@/renderers/viewport/viewport-renderer";
+import { rn } from "@/utils/numberUtils";
 
 interface ReliefSceneIcon {
   id: string;
@@ -55,9 +57,12 @@ export const getSceneReliefIcon = (id: string): ReliefIcon | undefined => scene.
 /** the icon drawn on top at a map point: as images, the icons cannot be clicked themselves */
 export function findReliefIconAt(x: number, y: number): string | undefined {
   if (isEditing || !scene.valid || !Layers.isOn("relief")) return undefined;
+  const hold = getHold(viewport.scale);
   let found: string | undefined;
   for (const { id, data } of scene.values()) {
-    if (x >= data.x && x <= data.x + data.s && y >= data.y && y <= data.y + data.s) found = id; // later is on top
+    const half = data.s / 2;
+    const reach = Math.max(Math.abs(x - data.x - half), Math.abs(y - data.y - half));
+    if (reach <= half * hold) found = id; // later is on top
   }
   return found;
 }
@@ -80,12 +85,14 @@ function reconcileRelief(context: ViewportRenderContext): void {
   if (!scene.valid || !Layers.isOn("relief")) return void terrain.replaceChildren();
   if (onScreen && !isEditing) return void (showInTiles(terrain) || showAsTiles(terrain));
 
-  const { x0, y0, x1, y1 } = context.bounds;
+  const { x0, y0, x1, y1, scale } = context.bounds;
+  const isHeld = onScreen || getHold(scale) < 1; // see holdSizes
   const markup: string[] = [];
   for (const { id, data } of scene.values()) {
     const { icon, x, y, s } = data;
     if (x > x1 || y > y1 || x + s < x0 || y + s < y0) continue;
-    markup.push(`<use href="#${icon}" data-id="${id}" x="${x}" y="${y}" width="${s}" height="${s}"/>`);
+    const origin = isHeld ? ` transform-origin="${rn(x + s / 2, 2)} ${rn(y + s / 2, 2)}"` : "";
+    markup.push(`<use href="#${icon}" data-id="${id}" x="${x}" y="${y}" width="${s}" height="${s}"${origin}/>`);
   }
   terrain.innerHTML = markup.join("");
 }

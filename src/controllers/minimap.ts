@@ -24,7 +24,7 @@ function renderDialog(): void {
   const html = /* html */ `<div id="minimap" class="dialog stable">
       <div id="minimapViewportWrap">
         <svg id="minimapSurface" preserveAspectRatio="xMidYMid meet" aria-label="Map minimap">
-          <use id="minimapMapUse" href="#viewbox"></use>
+          <use id="minimapMapUse" href="#mapPan"></use>
           <rect id="minimapViewport"></rect>
         </svg>
       </div>
@@ -106,22 +106,21 @@ function updateMinimap(): void {
 
   minimap.setAttribute("viewBox", `0 0 ${options.map.graph.width} ${options.map.graph.height}`);
 
-  // #viewbox already has the current transform; invert it in minimap to show the whole world map.
+  // the map already has the current transform; invert it in minimap to show the whole world map.
   const inverseScale = viewport.scale ? 1 / viewport.scale : 1;
-  mapUse.setAttribute(
-    "transform",
-    `translate(${rn(-viewport.x * inverseScale, 3)} ${rn(-viewport.y * inverseScale, 3)}) scale(${rn(inverseScale, 6)})`
-  );
+  mapUse.setAttribute("transform", `scale(${inverseScale}) translate(${-viewport.x} ${-viewport.y})`);
 
   const left = Math.max(0, -viewport.x * inverseScale);
   const top = Math.max(0, -viewport.y * inverseScale);
-  const right = Math.min(options.map.graph.width, left + viewport.width * inverseScale);
-  const bottom = Math.min(options.map.graph.height, top + viewport.height * inverseScale);
+  const width = Math.min(options.map.graph.width, left + viewport.width * inverseScale) - left;
+  const height = Math.min(options.map.graph.height, top + viewport.height * inverseScale) - top;
+  const least = options.map.graph.width / 60; // deep in the map the view is too small to be seen
+  const [w, h] = [Math.max(width, least), Math.max(height, least)];
 
-  viewportRect.setAttribute("x", String(rn(left, 3)));
-  viewportRect.setAttribute("y", String(rn(top, 3)));
-  viewportRect.setAttribute("width", String(rn(Math.max(0, right - left), 3)));
-  viewportRect.setAttribute("height", String(rn(Math.max(0, bottom - top), 3)));
+  viewportRect.setAttribute("x", String(rn(left - (w - width) / 2, 3)));
+  viewportRect.setAttribute("y", String(rn(top - (h - height) / 2, 3)));
+  viewportRect.setAttribute("width", String(rn(w, 3)));
+  viewportRect.setAttribute("height", String(rn(h, 3)));
 }
 
 declare global {

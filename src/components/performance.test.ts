@@ -15,7 +15,7 @@ beforeEach(() => {
   localStorage.clear();
   options = Options.getDefaultOptions();
   vi.stubGlobal("pack", { cells: {} });
-  document.body.innerHTML = /* html */ `<svg><g id="viewbox"><g id="statesHalo"></g></g></svg>`;
+  document.body.innerHTML = /* html */ `<svg id="map"><g id="viewbox"><g id="statesHalo"></g></g></svg>`;
   vi.mocked(Layers.draw).mockClear();
 });
 
@@ -63,10 +63,10 @@ describe("applying to the map", () => {
     const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 Chrome/140.0.0.0 Safari/537.36");
 
     applyPerformanceSettings();
-    expect(animate.mock.contexts.map(target => (target as unknown as Element).id)).toEqual(["viewbox"]);
+    expect(animate.mock.contexts.map(target => (target as unknown as Element).id)).toEqual(["map", "mapPan"]);
 
     setPerformanceSetting("zoom", "sharp");
-    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledTimes(2);
 
     Reflect.deleteProperty(Element.prototype, "animate");
     agent.mockRestore();

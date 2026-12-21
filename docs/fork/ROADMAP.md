@@ -26,7 +26,7 @@
 | 7.1 — Correzioni dalla prova d'uso | ✅ | Disegnare le nazioni e cambiare vista. Vedi sotto |
 | 8 — Generatori come assistenti | ❌ scartato | Decisione dell'utente: è uno strumento per disegnare, la generazione non serve |
 | 9 — Rifinitura | in corso | Priorità: workflow fluido e nessun bug invalidante. Vedi sotto |
-| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 avviata: motore a tasselli, con mare, terre, altimetria, costa, confini, rilievo, fiumi e strade, e zoom fluido, che durante il gesto scala la mappa già disegnata senza ricalcolare i livelli della pagina; lo spostamento prepara in anticipo ciò che sta per entrare nella vista. Vedi sotto |
+| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 fatta: motore a tasselli, con mare, terre, altimetria, costa, confini, rilievo, fiumi e strade, e zoom fluido, che durante il gesto scala la mappa già disegnata senza ricalcolare i livelli della pagina; lo spostamento prepara in anticipo ciò che sta per entrare nella vista. Fase 3 fatta: zoom continuo fino a un metro per pixel, con icone, nomi e tratti fermi sullo schermo. Vedi sotto |
 
 Lingua dell'interfaccia: **inglese**. Moduli nascosti: economia (beni, mercati, produzione, commercio), militare, journeys.
 
@@ -1701,6 +1701,81 @@ per parte).
 **Limiti noti.**
 - **Il filtro sui segnalini di *ink*** è applicato a ogni fotogramma: è ciò che resta di distanza dal *default*.
 - **Con i tasselli spenti** le increspature restano forme, con il costo di prima.
+- **Nessuna misura con una GPU.**
+
+### Cosa fa lo Step 10, Fase 3: zoom profondo, fino a un metro per pixel
+
+**Il problema.** Lo zoom si fermava a 20, circa 240 m per pixel. Da lì a una città vera mancano altri 8
+raddoppi, e forzandoli la mappa si rompeva: icone e nomi grandi come lo schermo, tratti larghi migliaia di
+pixel, tasselli che tremavano perché i numeri dei tracciati non bastavano più, e blocchi fino a 17 secondi
+quando il gesto finiva. La scala delle città è quella vera (decisione dell'utente: *reale e coerente con la
+mappa*), quindi la strada è arrivarci davvero, non ingrandire le città.
+
+**Rimedio.**
+- **Zoom massimo legato alla scala** (`getDeepestZoom` in `canvas.ts`). Di norma lo zoom arriva a un metro per
+  pixel, qualunque sia la scala della mappa: 4.828 su quella di partenza. Chi scrive un massimo suo nelle opzioni lo
+  conserva. Chi ha il vecchio massimo di 20 riceve quello nuovo una volta sola.
+- **Ciò che ha una misura sua la tiene sullo schermo** (`getHold` in `viewport.ts`, `held-sizes.ts`). Dopo lo
+  zoom 20 icone, rilievi, nomi, segnalini, stemmi, eserciti, merci e tratti scendono a metà della misura che hanno
+  lì, e da 80 in poi restano fermi. Terre, stati, laghi e fiumi sono territorio, e crescono con la mappa.
+- **Tasselli con coordinate loro** (`local-path.ts`). Dal livello 6 un tassello è dipinto nei suoi pixel, con i
+  tracciati tagliati attorno a lui: niente numeri a sei cifre, niente tremolio.
+- **Linee trovate senza il browser** (`line-finder.ts`). Era la causa dei 17 secondi: per sapere quale strada
+  o confine è sotto il puntatore, il browser ricalcola il contorno di linee larghissime. Ora la cerca il codice.
+- **Il livello della mappa è contato in pixel** (`getPan` in `zoom.ts`). Oltre lo zoom 4.200 comparivano
+  riquadri neri: il browser conta i pezzi di un livello nelle unità di ciò che vi è disegnato per primo, e in
+  unità di mappa una sola è larga più dello schermo. Preparava circa 28 schermi invece di uno e finiva la memoria. Ora
+  lo spostamento sta in un gruppo suo (`#mapPan`), creato dalla pagina e assente dai file, che comincia con un
+  disegno vuoto in pixel.
+- **Scala grafica adattiva** (`draw-scalebar.ts`): da vicino passa a piedi o metri.
+- **File uguali da ogni zoom.** `copyMap`, `releaseSizes` e `writeSizes` tolgono dalle copie ciò che serve solo allo
+  schermo.
+- **Rotella** (`getWheelDelta`): oltre lo zoom 20 ogni scatto vale il doppio, perché la strada fino a una città è
+  lunga. Il pizzico segue le dita come prima.
+- **Minimappa**: la finestra della vista resta visibile anche quando sarebbe più piccola di un punto.
+
+**Provato e scartato.**
+- *Togliere alla mappa il livello suo da vicino*: niente riquadri neri, ma a ogni passo di uno spostamento si
+  ridisegna tutto (1.200 pezzi invece di 67 a zoom 4.000).
+- *Il gruppo che sposta la mappa a ogni zoom*: in vista larga il browser riordina i livelli a ogni fotogramma, da 60 a
+  700 ms per lo stesso trascinamento. Per questo sotto lo zoom 20 lo stesso gruppo sposta e ingrandisce insieme.
+- *Lasciare al browser la ricerca delle linee* con tratti sottili o `vector-effect`: il blocco si accorcia ma resta.
+
+**Misure** (50k celle, tasselli accesi, vista politica, senza GPU).
+
+| | Prima | Dopo |
+| --- | --- | --- |
+| Zoom massimo | 20 (241 m per pixel) | 4.828 (1 m per pixel) |
+| Fotogramma dopo l'arrivo a zoom 4.828 | fino a 17 s | 16 ms |
+| Uscendo da zoom 4.800 con la rotella: schermo nero | 95% per 0,5–1 s | mai |
+| Arrivo a zoom 4.000: pezzi dipinti | 1.124 | 96 |
+| Trascinamento a zoom 300 / 1.200 / 4.000: pausa tipica | – | 33 / 33 / 33 ms |
+| Un volo solo da zoom 1 a 4.828, 150 scatti: fotogrammi mostrati | – | 195 |
+| Zoom 1–10, avanti / indietro: fotogrammi mostrati | 79–83 / 80–92 | 73–81 / 83–96 |
+| Trascinamento a zoom 4: fotogrammi / lavoro del thread principale | 62–63 / 512–526 ms | 62 / 503–569 ms |
+
+La colonna "Prima" delle righe da vicino è la mappa forzata oltre il vecchio massimo, o questo codice prima dell'ultima
+correzione. Agli zoom di sempre le differenze sono quelle fra due prove uguali.
+
+**Verifiche.**
+- **Nessun tremolio.** Cinque spostamenti a zoom 4.828: le immagini, riallineate, sono identiche al pixel.
+- **Aspetto a zoom 1, 3, 6, 12 e 18** contro la versione precedente: cambiano solo i segnalini, di meno di un pixel,
+  perché la loro posizione è più precisa.
+- **File**: il `.map` e l'SVG scritti a zoom 18 e a zoom 600 sono uguali, tranne la misura dei nomi, che dipendeva
+  dallo zoom già prima.
+- **Puntatore**: a zoom 15, 200 e 4.828 suggerimento e clic trovano la strada o la città giusta, in circa 10 ms.
+- Guardati anche *cinderwood* e *ink*, la vista fisica e uno schermo a densità doppia.
+- Test nuovi: `held-sizes`, `line-finder`, `local-path`, `label-markup`; ampliati `zoom`, `viewport`, `canvas`,
+  `draw-scalebar`, `draw-goods`, `icon-painter`, `options-migration`. Tutti i 1.489 passano.
+
+**Limiti noti.**
+- **Da vicino una città è ancora un'icona su terra vuota.** È il lavoro delle Fasi 4 e 5.
+- **I fiumi** tengono la larghezza che hanno sulla mappa, che da vicino è enorme (Fase 4).
+- **Le strade** sono curve addolcite tra una cella e l'altra: da vicino passano accanto alla città, anche a più di
+  un chilometro, invece di entrarci (Fase 4).
+- **La larghezza dei tratti** cambia a piccoli scatti tra un livello di tasselli e il successivo.
+- **Con i tasselli spenti** le linee crescono ancora con lo zoom. Così anche il reticolo a esagoni.
+- **Oltre lo zoom 20** il puntatore non diventa una mano sopra le strade.
 - **Nessuna misura con una GPU.**
 
 ### Misure dopo lo Step 1

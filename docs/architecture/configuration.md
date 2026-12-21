@@ -115,6 +115,8 @@ size it was saved on.
 `app.zoomExtent.min` is therefore a derived value the canvas writes and the panel displays, not a
 request the user makes: it is recomputed whenever the viewport or the extent changes. Typing a
 value into the control still applies it, and it stands until the next fit re-derives it.
+`app.zoomExtent.max` is `null` until the user types one: the zoom then goes on to a meter per pixel,
+at whatever scale the map has (`getDeepestZoom`).
 
 ### The definition sets
 
