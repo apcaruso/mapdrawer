@@ -1215,7 +1215,7 @@ tra il codice di prima e questo):
   che capita mentre arrivano tasselli dura fino al doppio. Succede alla fine di ogni zoom, e in volo quando la
   rotella fa una pausa oltre gli 80 ms. Il rimedio è avere meno da dipingere: un tassello solo per i layer vicini.
 - **Restano pause di 65–80 ms agli aggiornamenti**, lavoro del thread principale: i segnalini sono ancora
-  riscritti tutti ogni volta.
+  riscritti tutti ogni volta. *Fatto in seguito: è toccato solo ciò che cambia.*
 - **Il livello di etichette e segnalini** cambia riquadro a ogni aggiornamento ed è ridisegnato intero. Costa
   poco (piastrelle da 0,2 ms).
 - **Nessuna misura con una GPU.**
@@ -1376,12 +1376,14 @@ che il browser non applica più.
 **Limiti noti.**
 - **L'ombra dei tasselli è più morbida** di quella SVG, che l'app disegna senza sfumare i bordi.
 - **Solo le ombre sono dipinte.** Con un altro filtro ghiacci e laghi restano forme, con il costo di prima.
-- **Un gruppo di laghi con le increspature** resta a forme e riporta la maschera sul layer.
+- **Un gruppo di laghi con le increspature** resta a forme e riporta la maschera sul layer. *Fatto in seguito: anche
+  le increspature sono a tasselli.*
 - **I gruppi di laghi non condividono i tasselli**: ognuno porta la sua maschera.
 - **Dopo un cambio di gruppo di un lago** i tasselli seguono in 0,3–0,5 s.
 - **Lo spostamento costa di più al thread principale**, come nelle misure. *Fatto nella sezione seguente: ora
   costa meno di prima di questo passo.*
-- **Le opacità dei gruppi** costano ancora 13–25 ms a ridisegno: si possono dipingere nei tasselli.
+- **Le opacità dei gruppi** costano ancora 13–25 ms a ridisegno: si possono dipingere nei tasselli. *Scartato in
+  seguito: guadagno del 10% e righe visibili fra i tasselli.*
 - **Ai livelli profondi** il margine per l'ombra cresce con lo zoom: va limitato prima della Fase 3.
 - **Nessuna misura con una GPU.**
 
@@ -1620,13 +1622,86 @@ politica dove non è detto).
 **Limiti noti.**
 - **Con i tasselli spenti** resta tutto come prima, compreso il blocco della pagina nella vista biomi in
   *cinderwood*.
-- ***ink* resta più lento degli altri stili** nei gesti, circa metà dei fotogrammi: causa non trovata.
+- ***ink* resta più lento degli altri stili** nei gesti, circa metà dei fotogrammi: causa non trovata. *Trovata
+  e corretta nella sezione seguente.*
 - **Le onde hanno la loro trasparenza nei tasselli**: dove un trattino attraversa il bordo di un tassello due
   pixel sono più carichi. Nelle prove non si vede.
 - **Più immagini nella pagina**: in *cinderwood* sei insiemi di tasselli per le decorazioni.
 - **Il motivo dell'oceano** (l'immagine ripetuta) resta una forma SVG.
 - **Le increspature dei laghi** sono scritte come le onde: ora il motore le saprebbe seguire, ma restano forme.
+  *Fatto nella sezione seguente.*
 - **Provato su Chromium, nessuna misura con una GPU.**
+
+### Cosa fa lo Step 10, Fase 2: increspature dei laghi, segnalini e livelli del browser
+
+**Il problema.** Restavano aperti quattro punti: *ink* più lento degli altri stili per una causa non trovata, le
+increspature dei laghi ancora a forme, i segnalini riscritti tutti a ogni aggiornamento, le opacità dei gruppi.
+- **Perché *ink* è lento.** Due cause che si sommano. Le increspature lasciano a forme i laghi, ognuno con la
+  sua maschera. E il filtro sui segnalini, uno per tutto il gruppo, porta il browser a fare di ogni segnalino
+  lontano dagli altri un livello suo: 22 livelli in più da comporre a ogni fotogramma. Succede a ogni gruppo con
+  un filtro o un'opacità che sta sopra un altro livello, e quindi anche in *gloom* e *cyberpunk*, dove i
+  segnalini hanno opacità 0,8.
+
+**Rimedio.**
+- **Increspature a tasselli** (`draw-lakes.ts`). Sono dipinte per prime, dal lago più grande al più piccolo.
+  Ognuna è poi tagliata come la taglia la sua maschera: una riga lungo la riva e le isole nel lago con la loro.
+  Il riempimento dei laghi va sotto a quanto è già dipinto (`FillOp.under`), così i tagli non lo bucano.
+- **Segnalini** (`draw-markers.ts`). Ognuno tiene il suo elemento finché è in vista, e l'elemento è toccato
+  solo dove cambia. La parte comune con le icone delle città è `syncChildren` in `nodeUtils.ts`.
+- **Un livello solo per i segnalini.** Con un filtro o un'opacità il gruppo comincia con un rettangolo non
+  visto grande quanto la mappa (`Tiles.anchor`), che li tiene insieme. Negli altri stili non c'è: lì
+  aggiungeva un livello.
+- **Confronto dei tracciati** (`getChangedBox`). Due tracciati con comandi relativi, come le increspature e le
+  onde, ora sono confrontati per intero invece di ridipingere tutto.
+
+**Opacità dei gruppi: scartate.** Rimisurate a scala 3, toglierle tutte fa scendere il ridisegno di una vista da
+circa 160 a 145 ms, il 10%, e il guadagno viene da laghi e stati. Dipinte nei tasselli semitrasparenti
+lascerebbero una riga dove due tasselli si sovrappongono. Il cambio non vale il difetto.
+
+**Come cambia l'aspetto.** Le increspature hanno i bordi sfumati, come il resto dei tasselli: contro le forme
+nessun pixel oltre 64 livelli su 255 a scala 1, 6 e 16.
+
+**Misure** (50k celle, tasselli accesi, vista politica, prove alternate tra il commit precedente e questo codice, due
+per parte).
+
+| | Prima | Dopo |
+| --- | --- | --- |
+| *ink*, zoom avanti da scala 1 a 10: fotogrammi mostrati | 36–37 | 64–65 |
+| *ink*, zoom indietro: fotogrammi mostrati | 33–40 | 72–80 |
+| *ink*, spostamento: fotogrammi mostrati | 32–35 | 62–63 |
+| *ink*, spostamento: pausa più lunga | 127–141 ms | 92–114 ms |
+| *ink*, spostamento: rasterizzazione | 331–395 ms | 507–529 ms |
+| *ink*, spostamento: lavoro del thread principale per i fotogrammi | 282–323 ms | 546–612 ms |
+| *gloom*, fotogrammi: zoom avanti / indietro / spostamento | 68–71 / 75–79 / 61 | 69–80 / 70–80 / 62–63 |
+| *default*, fotogrammi: zoom avanti / indietro / spostamento | 76–78 / 81–87 / 62–63 | 76–81 / 73–94 / 62–63 |
+| Livelli del browser: *ink* / *gloom* / *cyberpunk* | 29 / 25 / 25 | 4 / 4 / 4 |
+| Ridisegno dei segnalini senza cambiamenti, mappa intera (249): codice | 6,2–6,5 ms | 1,6–1,7 ms |
+| Lo stesso: thread principale / rasterizzazione | 29,6 / 8 ms | 2,5 / 0 ms |
+| A scala 4 (42 segnalini): thread principale / rasterizzazione | 17,7 / 2,6–3 ms | 1,4 / 0 ms |
+
+- **In *ink* i fotogrammi quasi raddoppiano** e arrivano vicino al *default*. Rasterizzazione e thread
+  principale salgono nello spostamento perché i fotogrammi disegnati sono il doppio.
+- **In *gloom* i livelli scendono da 25 a 4 ma i fotogrammi non cambiano** oltre la differenza fra due prove
+  uguali. *cyberpunk*: contati i livelli, non misurati i gesti.
+- **In *default* nessuna differenza** oltre quella fra due prove uguali.
+
+**Verifiche** (50k celle, tasselli accesi).
+- **Segnalini.** Trascinati, annullati, aperti nell'editor, ridimensionati, ricolorati, trascinati nell'editor,
+  chiusi; poi un'altra vista e la mappa intera: sempre uno per segnalino e nell'ordine giusto. Dopo tutto
+  questo il gruppo è identico a uno disegnato da zero.
+- **Increspature.** Accese e spente dallo stile, di tutti e due i tipi. Il puntatore trova il lago. La copia per
+  l'esportazione ha i tracciati e le maschere, nessun tassello.
+- **Il resto.** Le prove di tasselli, coste e confini, fiumi, strade, ghiacci, laghi, stati, biomi ed
+  esportazione: nessun errore. In *default* l'immagine è quella del commit precedente (al più 11 livelli su
+  255). In *gloom* cambiano da 3 a 265 pixel isolati su 1,3 milioni oltre 24 livelli, sul contorno dei
+  segnalini, che ora stanno in un livello solo.
+- Test nuovi in `draw-lakes-tiles.test.ts`, `nodeUtils.test.ts`, `draw-markers.test.ts`, `path-geometry.test.ts`,
+  `tile-painter.test.ts` e `tile-sharing.test.ts`.
+
+**Limiti noti.**
+- **Il filtro sui segnalini di *ink*** è applicato a ogni fotogramma: è ciò che resta di distanza dal *default*.
+- **Con i tasselli spenti** le increspature restano forme, con il costo di prima.
+- **Nessuna misura con una GPU.**
 
 ### Misure dopo lo Step 1
 

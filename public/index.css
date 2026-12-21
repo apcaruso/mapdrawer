@@ -208,7 +208,7 @@ a {
   pointer-events: stroke;
 }
 
-[data-tiles-hit="fill"] > :not(.tiles) {
+[data-tiles-hit="fill"] > :not(.tiles, [data-lake-embellishment]) {
   pointer-events: fill;
 }
 

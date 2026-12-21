@@ -221,9 +221,18 @@ describe("getChangedBox", () => {
     expect(getChangedBox(before, before, true)).toBeNull();
   });
 
+  it("takes the dashes of a path written from the pen whole: the ones that came, went or changed", () => {
+    const dashes = ["M0,0q5,5 10,0t10,0", "M40,40h10", "M80,80l5,5"];
+    const before = dashes.join("");
+    expect(getChangedBox(before, before)).toBeNull();
+    expect(getChangedBox(before, `${before}M100,100h5`)).toEqual({ x0: 100, y0: 100, x1: 105, y1: 100 });
+    expect(getChangedBox(before, dashes[0] + dashes[2])).toEqual({ x0: 40, y0: 40, x1: 50, y1: 40 });
+    expect(getChangedBox(before, before.replace("h10", "h12"))).toEqual({ x0: 40, y0: 40, x1: 52, y1: 40 });
+  });
+
   it("gives up on a path it does not follow", () => {
     expect(getChangedBox(square(0, 0, 10), "M0,0a5,5,0,0,1,10,10")).toBeUndefined();
     expect(getChangedBox(square(0, 0, 10), `${square(0, 0, 12)}m5,5L9,9`)).toBeUndefined();
-    expect(getChangedBox("M0,0l5,5", "M0,0l5,6")).toBeUndefined();
+    expect(getChangedBox("M0,0l5,5", "M0,0m5,6l5,5")).toBeUndefined();
   });
 });

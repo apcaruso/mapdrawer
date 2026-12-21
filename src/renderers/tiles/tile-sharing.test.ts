@@ -59,5 +59,6 @@ describe("fade", () => {
     expect(canFade([{ icons: "relief" }])).toBe(false);
     expect(canFade([fill, { shadow: { blur: 1, dx: 0, dy: 0 } }])).toBe(false);
     expect(canFade([fill, { ...line, cut: true }])).toBe(false); // it would cut what the other groups paint
+    expect(canFade([{ ...fill, under: true }])).toBe(false); // or go under it
   });
 });

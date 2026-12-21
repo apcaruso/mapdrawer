@@ -18,6 +18,7 @@ beforeEach(() => {
   mocks.layerOn = true;
   document.body.innerHTML = '<svg id="map"><g id="markers"></g></svg>';
   globalThis.pack = { markers: [marker(1), marker(2, 500)] } as never;
+  vi.stubGlobal("options", { map: { graph: { width: 600, height: 400 } } });
   styles.markers.options.rescale = 1;
   setViewportSize(100, 100);
   setViewportTransform(1, 0, 0);
@@ -37,6 +38,63 @@ test("panning culls markers and repeated rendering produces the same markup", ()
   ViewportLayers.renderNow();
   expect(document.getElementById("marker1")).toBeNull();
   expect(document.getElementById("marker2")).not.toBeNull();
+});
+
+test("a redraw touches only the markers that come, go or change", () => {
+  pack.markers = [marker(1, 60), marker(2, 80), marker(3, 260)];
+  drawMarkers();
+  const [first, second] = [1, 2].map(i => document.getElementById(`marker${i}`)!);
+  const pin = second.querySelector("g");
+  const changes = new MutationObserver(() => {});
+  changes.observe(document.getElementById("markers")!, { attributes: true, childList: true, subtree: true });
+  drawMarkers();
+  expect(changes.takeRecords()).toHaveLength(0);
+
+  pack.markers[0].icon = "🏰";
+  drawMarkers();
+  const written = changes.takeRecords();
+  expect(written.length).toBeGreaterThan(0);
+  expect(written.every(({ target }) => target === first)).toBe(true);
+  expect(first.querySelector("text")?.textContent).toBe("🏰");
+
+  setViewportTransform(1, -100, 0);
+  pack.markers.reverse();
+  ViewportLayers.renderNow();
+  expect(Array.from(document.querySelectorAll("#markers > svg"), ({ id }) => id)).toEqual([
+    "marker3",
+    "marker2",
+    "marker1"
+  ]);
+  expect(document.getElementById("marker2")).toBe(second);
+
+  setViewportTransform(2, -100, 0);
+  ViewportLayers.renderNow();
+  expect(document.getElementById("marker2")).toBe(second);
+  expect(second.getAttribute("width")).toBe("18");
+  expect(second.querySelector("g")).toBe(pin);
+});
+
+test("markers seen through an opacity or a filter lie over an anchor, on screen alone", () => {
+  drawMarkers();
+  expect(document.querySelector("#markers > rect")).toBeNull();
+  styles.markers.attrs.opacity = 0.8;
+  drawMarkers();
+  expect(document.getElementById("markers")!.firstElementChild?.tagName).toBe("rect");
+  const clone = document.getElementById("map")!.cloneNode(true) as SVGSVGElement;
+  ViewportLayers.renderTo(clone);
+  expect(clone.querySelector("#markers > rect")).toBeNull();
+  styles.markers.attrs.opacity = 1;
+  drawMarkers();
+  expect(document.querySelector("#markers > rect")).toBeNull();
+});
+
+test("a marker is made anew once its editing ends", () => {
+  setEditedMarker(pack.markers[0]);
+  const edited = document.getElementById("marker1")!;
+  edited.classList.add("draggable");
+  setEditedMarker(null);
+  expect(document.getElementById("marker1")).not.toBe(edited);
+  expect(document.getElementById("marker1")?.hasAttribute("class")).toBe(false);
 });
 
 test("culling includes partially visible pins and uses their zoomed size", () => {

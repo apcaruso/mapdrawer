@@ -1,13 +1,16 @@
 import { Layers } from "@/components/layers";
 import type { Marker } from "@/generators/markers-generator";
+import { Tiles } from "@/renderers/tiles/tiles";
 import { ViewportLayers, type ViewportRenderContext } from "@/renderers/viewport/viewport-renderer";
 import { isImageIcon } from "@/utils/fileUtils";
+import { createEl, syncChildren } from "@/utils/nodeUtils";
 import { rn } from "@/utils/numberUtils";
 import { escapeHtml } from "@/utils/stringUtils";
 
 const layer = ViewportLayers.register({ id: "markers", render: reconcileMarkers });
 let editedMarker: Marker | null = null;
 let visibleMarkerIds: Set<number> | null = null;
+const contents = new WeakMap<Element, string>(); // what the element of a marker was filled with
 
 const pinShapes: { [key: string]: (fill: string, stroke: string) => string } = {
   bubble: (fill: string, stroke: string) =>
@@ -41,6 +44,7 @@ const getPin = (shape = "bubble", fill = "#fff", stroke = "#000"): string => {
 };
 
 export function setEditedMarker(marker: Marker | null): void {
+  if (editedMarker && editedMarker !== marker) document.getElementById(`marker${editedMarker.i}`)?.remove(); // made anew
   editedMarker = marker;
   layer.render();
 }
@@ -61,9 +65,9 @@ function reconcileMarkers({ root, bounds }: ViewportRenderContext): void {
 
   const rescale = styles.markers.options.rescale;
   const anyPinned = pack.markers.some(marker => marker.pinned);
-  const selected = root === document && editedMarker ? container.querySelector(`#marker${editedMarker.i}`) : null;
-  const markup: string[] = [];
-  let selectedMarkup = "";
+  const known = new Map(Array.from(container.children, child => [child.id, child]));
+  const drawn: Element[] = [];
+  let selected: Element | null = null;
 
   for (const marker of pack.markers) {
     const edited = root === document && marker === editedMarker;
@@ -71,21 +75,27 @@ function reconcileMarkers({ root, bounds }: ViewportRenderContext): void {
     if (!edited && ((anyPinned && !marker.pinned) || (visibleMarkerIds && !visibleMarkerIds.has(marker.i)))) continue;
     const { x, y, size } = getMarkerGeometry(marker, rescale, bounds.scale);
     if (!edited && (x > bounds.x1 || y > bounds.y1 || x + size < bounds.x0 || y + size < bounds.y0)) continue;
-    const html = /*html*/ `<svg id="marker${marker.i}" viewBox="0 0 30 30" width="${size}" height="${size}" x="${x}" y="${y}">${getMarkerContent(marker)}</svg>`;
-    if (edited) selectedMarkup = html;
-    else markup.push(html);
+    const element = drawMarker(marker, known.get(`marker${marker.i}`));
+    for (const [name, value] of Object.entries({ width: size, height: size, x, y })) {
+      if (element.getAttribute(name) !== String(value)) element.setAttribute(name, String(value));
+    }
+    if (edited) selected = element;
+    else drawn.push(element);
   }
+  if (selected) drawn.push(selected);
+  // markers far apart under an opacity or a filter are a browser layer each, put together on every frame
+  const { opacity, filter } = styles.markers.attrs;
+  if (root === document && (filter || (opacity ?? 1) < 1)) drawn.unshift(Tiles.anchor(container));
+  syncChildren(container, drawn);
+}
 
-  markup.push(selectedMarkup);
-  container.innerHTML = markup.join("");
-
-  // Preserve the edited SVG's drag handlers while replacing its rendered content.
-  if (selected && selectedMarkup) {
-    const rendered = container.lastElementChild!;
-    for (const { name, value } of Array.from(rendered.attributes)) selected.setAttribute(name, value);
-    selected.replaceChildren(...rendered.childNodes);
-    rendered.replaceWith(selected);
-  }
+/** The element of a marker: the one there is, with its drag handlers, unless it was not made here, as in a copy */
+function drawMarker(marker: Marker, known: Element | undefined): Element {
+  const element = known && contents.has(known) ? known : createEl("svg", `marker${marker.i}`, { viewBox: "0 0 30 30" });
+  const content = getMarkerContent(marker);
+  if (contents.get(element) !== content) element.innerHTML = content;
+  contents.set(element, content);
+  return element;
 }
 
 function getMarkerGeometry({ x, y, size = 30 }: Marker, rescale: number, scale: number) {

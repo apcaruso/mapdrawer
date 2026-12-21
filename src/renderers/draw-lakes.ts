@@ -1,8 +1,11 @@
 import { type Layer, Layers } from "@/components/layers";
+import type { Feature } from "@/generators/features-generator";
 import { getFeatureShape, getLandShapes, getWaterCover } from "./draw-landmass";
 import { getLakeRipples } from "./lake-ripples";
 import { getShadow } from "./tiles/filter-style";
 import { getLineStyle } from "./tiles/line-style";
+import { type Box, getBox } from "./tiles/path-geometry";
+import { isWithin } from "./tiles/tile-grid";
 import type { PaintOp } from "./tiles/tile-painter";
 import { type SurfaceParams, Tiles } from "./tiles/tiles";
 
@@ -52,8 +55,8 @@ function tile(layer: Layer): void {
 }
 
 /**
- * the lakes of a group, filled and outlined, over the shadow of its filter and cut by the water mask of the layer:
- * the tiles carry both. Ripples are left to the shapes
+ * the lakes of a group, filled, rippled and outlined, over the shadow of its filter and cut by the water mask of the
+ * layer: the tiles carry both
  */
 function describeLakes(group: Element): SurfaceParams | null {
   const lakes = Array.from(
@@ -63,21 +66,71 @@ function describeLakes(group: Element): SurfaceParams | null {
   const style = getComputedStyle(group);
   const line = getLineStyle(group);
   const shadow = getShadow(group);
-  const isRippled = (styles.lakes.groups[group.id]?.options.embellishment ?? "none") !== "none";
-  const isPlain = line !== undefined && shadow !== undefined && !style.fill.includes("url(") && !isRippled;
+  const isPlain = line !== undefined && shadow !== undefined && !style.fill.includes("url(");
   if (!lakes.length || lakes.some(lake => !lake) || !isPlain) return null;
 
   const shapes = lakes.map(getFeatureShape);
-  const ops: PaintOp[] = [];
+  const ripples = describeRipples(group);
+  const ops: PaintOp[] = [...ripples.ops];
+  const under = ops.length > 0;
+  const fill = {
+    fill: style.fill,
+    alpha: Number(style.fillOpacity),
+    rule: "nonzero" as const,
+    ...(under && { under })
+  };
   for (const [shape] of shapes) {
-    if (style.fill !== "none") ops.push({ shape, fill: style.fill, alpha: Number(style.fillOpacity), rule: "nonzero" });
+    if (style.fill !== "none") ops.push({ shape, ...fill });
     if (line) ops.push({ shape, ...line });
   }
   if (!ops.length) return null;
   if (shadow) ops.push({ shadow });
   ops.push({ mask: getWaterCover("#000") });
-  return { group, shapes: [...shapes, ...getLandShapes()], ops, masked: true, filtered: Boolean(shadow), hit: "fill" };
+  const all = [...ripples.shapes, ...shapes, ...getLandShapes()];
+  return { group, shapes: all, ops, masked: true, filtered: Boolean(shadow), hit: "fill" };
 }
+
+const rippled = new WeakMap<Element, { lake: number; gap: number }>(); // what the drawn ripples are for
+
+/**
+ * The ripples of a group, cut the way the mask of each path cuts: its shore, the islands in the lake and a gap along
+ * both. What is cut goes with the paint before it: the lakes are filled under it, and one on an island in another
+ * lake, always the smaller of the two, is rippled after that one
+ */
+function describeRipples(group: Element): { shapes: [string, string][]; ops: PaintOp[] } {
+  const paths = Array.from(group.querySelectorAll(":scope > path")).filter(path => rippled.has(path));
+  if (!paths.length) return { shapes: [], ops: [] };
+  const getShape = (feature: Feature) => {
+    const [shape, d] = getFeatureShape(feature);
+    return { shape, box: getBox(d) ?? { x0: 0, y0: 0, x1: 0, y1: 0 } };
+  };
+  const getArea = ({ x0, y0, x1, y1 }: Box) => (x1 - x0) * (y1 - y0);
+  const islands = getLakeIslands().map(getShape);
+  const lakes = paths.map(path => ({
+    path,
+    ...rippled.get(path)!,
+    ...getShape(pack.features[rippled.get(path)!.lake])
+  }));
+
+  const shapes: [string, string][] = [];
+  const ops: PaintOp[] = [];
+  for (const { path, lake, gap, shape, box } of lakes.sort((a, b) => getArea(b.box) - getArea(a.box))) {
+    const line = getLineStyle(path);
+    if (!line) continue;
+    const id = `ripples:${lake}`;
+    const edge = { stroke: "#000", width: gap * 2, join: "round", cut: true } as const;
+    shapes.push([id, path.getAttribute("d")!]);
+    ops.push({ ...line, shape: id, alpha: Number(getComputedStyle(path).opacity) }, { shape, ...edge });
+    for (const island of islands) {
+      if (!isWithin(island.box, box)) continue;
+      ops.push({ shape: island.shape, fill: "#000", rule: "nonzero", cut: true }, { shape: island.shape, ...edge });
+    }
+  }
+  return { shapes, ops };
+}
+
+const getLakeIslands = (): Feature[] =>
+  pack.features.filter(feature => feature?.land && feature.subtype === "lake_island");
 
 /** the ripple masks in deftemp live as long as the ripple paths in the lake groups */
 export function removeLakeEmbellishments(): void {
@@ -94,8 +147,7 @@ export function drawLakeEmbellishments(layer: Layer): void {
 function drawRipples(layer: Layer): void {
   const defs = document.getElementById("deftemp");
   if (!defs) return;
-  const islands = pack.features
-    .filter(feature => feature?.land && feature.subtype === "lake_island")
+  const islands = getLakeIslands()
     .map(feature => `<use href="#feature_${feature.i}" fill="black" stroke="black"></use>`)
     .join("");
 
@@ -134,6 +186,7 @@ function drawRipples(layer: Layer): void {
       "pointer-events": "none"
     };
     for (const [name, value] of Object.entries(attrs)) stroke.setAttribute(name, value);
+    rippled.set(stroke, { lake: feature.i, gap });
     use.after(stroke);
   }
 }

@@ -26,8 +26,9 @@ export function getRuns<T>(slots: (T | null)[], canShare: (item: T) => boolean):
 export const getFade = (opacity: number, most: number): number =>
   most > 0 ? Math.round((opacity / most) * 1e4) / 1e4 : 1;
 
-/** fills and lines can be painted fainter; a mask, icons, a shadow or anything that cuts cannot */
-const isFading = (op: PaintOp): op is FillOp | LineOp => ("fill" in op || "stroke" in op) && !op.cut;
+/** fills and lines can be painted fainter; a mask, icons, a shadow or what reaches the paint of others cannot */
+const isFading = (op: PaintOp): op is FillOp | LineOp =>
+  ("fill" in op || "stroke" in op) && !op.cut && !("under" in op && op.under);
 
 export const canFade = (ops: PaintOp[]): boolean => ops.every(isFading);
 

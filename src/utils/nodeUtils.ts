@@ -41,6 +41,17 @@ export const createEl = <T extends Element = SVGElement>(
   return el as unknown as T;
 };
 
+/** Give an element these children, in this order: only the ones that come or go are touched, as a change is drawn again */
+export function syncChildren(parent: Element, children: Element[]): void {
+  const wanted = new Set(children);
+  for (const child of Array.from(parent.children)) if (!wanted.has(child)) child.remove();
+  let next = parent.firstElementChild;
+  for (const child of children) {
+    if (child === next) next = next.nextElementSibling;
+    else parent.insertBefore(child, next);
+  }
+}
+
 /**
  * Get the composed path of a node (including shadow DOM and window)
  * @param {Node | Window} node - The starting node or window

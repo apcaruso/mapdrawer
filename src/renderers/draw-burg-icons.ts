@@ -2,6 +2,7 @@ import { Layers } from "@/components/layers";
 import type { Burg } from "@/generators/burgs-generator";
 import { Tiles } from "@/renderers/tiles/tiles";
 import { ViewportLayers, type ViewportRenderContext } from "@/renderers/viewport/viewport-renderer";
+import { syncChildren } from "@/utils/nodeUtils";
 import { escapeHtml } from "@/utils/stringUtils";
 
 const layer = ViewportLayers.register({ id: "burgIcons", render: reconcileBurgIcons });
@@ -96,27 +97,15 @@ const writeAttrs = (attrs: Attrs): string => attrs.map(([name, value]) => ` ${na
 const toMarkup = ({ attrs, icons }: IconGroup): string =>
   `<g${writeAttrs(attrs)}>${icons.map(icon => `<use${writeAttrs(icon)}/>`).join("")}</g>`;
 
-/** The icons of a group that stays: only the ones that come or go are touched, as each change is painted again */
+/** The icons of a group that stays: the ones drawn as they are now stay too */
 function syncIcons(group: Element, icons: Attrs[]): void {
-  const wanted = new Map(icons.map(attrs => [attrs[0][1], attrs]));
-  const kept = new Map<string, Element>();
-  for (const child of Array.from(group.children)) {
-    const attrs = wanted.get(child.id);
-    if (attrs && !kept.has(child.id) && hasAttrs(child, attrs)) kept.set(child.id, child);
-    else child.remove();
-  }
-
-  let next = group.firstElementChild;
-  for (const attrs of icons) {
-    let icon = kept.get(attrs[0][1]);
-    if (icon && icon === next) {
-      next = next.nextElementSibling;
-      continue;
-    }
-    if (!icon) {
-      icon = group.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "use");
-      for (const [name, value] of attrs) icon.setAttribute(name, value);
-    }
-    group.insertBefore(icon, next);
-  }
+  const known = new Map(Array.from(group.children, child => [child.id, child]));
+  const drawn = icons.map(attrs => {
+    const icon = known.get(attrs[0][1]);
+    if (icon && hasAttrs(icon, attrs)) return icon;
+    const made = group.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "use");
+    for (const [name, value] of attrs) made.setAttribute(name, value);
+    return made;
+  });
+  syncChildren(group, drawn);
 }

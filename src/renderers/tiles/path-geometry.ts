@@ -49,7 +49,7 @@ const [M, L, H, V, C, Q, T, Z] = [77, 76, 72, 86, 67, 81, 84, 90];
 const ARITY: Record<number, number> = { [M]: 2, [L]: 2, [H]: 1, [V]: 1, [C]: 6, [Q]: 4, [T]: 2, [Z]: 0 };
 const SMALL = 32; // from a capital letter to its small one, which counts from the pen
 
-/** written with commands that count from the pen or mirror the curve before: followed, but not cut or compared */
+/** written with commands that count from the pen or mirror the curve before: an outline is not cut, nor read in part */
 const isLoose = (d: string): boolean => /[a-df-y]|T/.test(d);
 
 // a letter other than the e of an exponent: where a command starts
@@ -342,11 +342,11 @@ function getChangedSpans(before: string, after: string): { from: number; pen: Pe
  * The box outside which two filled paths paint the same: it holds every piece of outline only one of them has, and a
  * point outside it sees the same outline on its way out. Null when they paint the same everywhere, undefined when a
  * path cannot be followed. An outline changed in one place is read only around that place, unless it is asked for
- * whole: a dashed line along it changes all the way
+ * whole, as a dashed line along it changes all the way, or its commands cannot be told apart on their own
  */
-export function getChangedBox(before: string, after: string, isWhole = false): Box | null | undefined {
+export function getChangedBox(before: string, after: string, isDashed = false): Box | null | undefined {
   if (before === after) return null;
-  if (isLoose(before) || isLoose(after)) return undefined;
+  const isWhole = isDashed || isLoose(before) || isLoose(after);
 
   // the outlines the paths start and end alike with are left aside: a long path edited in one place is read there only
   const start = getCommonStart(before, after);

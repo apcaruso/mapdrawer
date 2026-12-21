@@ -620,11 +620,12 @@ function place(anchor: SVGRectElement): void {
  * Keep what a group draws in one layer of the browser, for a group that is a layer of its own: without a first
  * element as large as the rest together, a browser makes a layer of each piece that lies far from the others
  */
-function anchor(group: Element): void {
+function anchor(group: Element): SVGRectElement {
   const first = group.querySelector<SVGRectElement>(":scope > rect.tiles:first-child");
   const rect = first ?? createSvg<SVGRectElement>("rect", { class: "tiles", fill: "none", "pointer-events": "none" });
   if (!first) group.prepend(rect);
   place(rect);
+  return rect;
 }
 
 /** a part of a tile on its own, a pixel past its edges like the tiles themselves: no seam shows between neighbours */

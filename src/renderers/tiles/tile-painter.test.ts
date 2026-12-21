@@ -117,6 +117,13 @@ describe("paintTile", () => {
     expect(log.slice(2)).toEqual(["1: fill near #00f 1 source-over nonzero"]);
   });
 
+  it("fills behind what is painted so far", () => {
+    const { painter, log } = createPainter({ ripples: { near }, lake: { near } });
+    const ripples: PaintOp = { shape: "ripples", stroke: "#333", width: 1 };
+    paintTile([ripples, { shape: "lake", fill: "#cde", under: true }], tile, map, painter);
+    expect(log.at(-1)).toBe("1: fill near #cde 1 destination-over");
+  });
+
   it("fills the whole tile for a fill with no shape, and moves a shifted one", () => {
     const { painter, log } = createPainter({ land: { near } });
     paintTile([{ fill: "#abc" }, { shape: "land", fill: "#eee", dx: 1, dy: 2 }], tile, map, painter);

@@ -9,6 +9,7 @@ export interface FillOp {
   fill: string;
   alpha?: number;
   cut?: boolean;
+  under?: boolean; // painted behind what is there so far
   rule?: CanvasFillRule; // evenodd unless told
   dx?: number;
   dy?: number;
@@ -181,7 +182,7 @@ function paintFill(canvas: Canvas2D, op: FillOp, box: Box, painter: Painter, pix
     for (const outline of reaching) path.addPath(outline.path);
   }
 
-  canvas.globalCompositeOperation = op.cut ? "destination-out" : "source-over";
+  canvas.globalCompositeOperation = op.cut ? "destination-out" : op.under ? "destination-over" : "source-over";
   canvas.globalAlpha = op.alpha ?? 1;
   canvas.fillStyle = op.cut ? "#000" : op.fill;
   if (!path) canvas.fillRect(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);

@@ -681,7 +681,9 @@ reflow. **Minimising element count is the single biggest rendering lever.**
   (`Tiles.whenSettled`). Neighbouring tiles overlap by a pixel, so what a tile paints must be
   solid: paint a see-through area at full strength in a group of its own and give the group the
   opacity, as the shade of the coastal bands does (`tileBands` in `draw-coastal-bands.ts`). A mask
-  drawn with strokes becomes fills and lines that cut (`cut`), as for the waves and the bands.
+  drawn with strokes becomes fills and lines that cut (`cut`), as for the waves and the bands. A cut
+  goes through all that is painted before it: paint what is cut first and what lies below it after,
+  `under` it, as the lakes do with their ripples.
 - **A zoom in flight draws nothing** (`components/zoom.ts`, option `performance.zoom`). `#viewbox`
   is a compositor layer, so a pan moves it; a zoom scales the whole `#map` by a CSS transform, as a
   picture of the view it was last drawn for, and the map is drawn once on landing. Whatever would
@@ -704,8 +706,9 @@ reflow. **Minimising element count is the single biggest rendering lever.**
   margin when it lands; the tiles are asked for the same bounds (`ViewportLayers.getContext`).
   Prefer one larger change to several small ones during a gesture.
 - **A reconcile touches only what comes or goes.** An element that stays keeps its element: one
-  written again is drawn again. And a group with a mask or a filter is drawn again whole when a
-  child comes or goes, as its box changes: such a layer goes to tiles, which carry the mask.
+  written again is drawn again (`syncChildren` in `nodeUtils.ts`, for burg icons and markers). And a
+  group with a mask or a filter is drawn again whole when a child comes or goes, as its box changes:
+  such a layer goes to tiles, which carry the mask.
 - **Few changes in a frame, none far from the rest.** Chromium keeps at most 256 boxes to draw
   again for a layer of its own in one frame: past that it draws again all they span, the view. And
   content far from the rest of its layer becomes a layer of its own, as does all that lies over it.
@@ -713,6 +716,8 @@ reflow. **Minimising element count is the single biggest rendering lever.**
   `getSeen`), and each group of tiles starts and ends with an unseen `rect.tiles` as large as the
   tile grid. A group whose children come and go by the hundred is a layer of its own, where a
   redraw is cheap: the burg icons, hinted in the stylesheet and held together by `Tiles.anchor`.
+  Under an opacity or a filter each far element of a group is a layer too, put together on every
+  frame: a group that a style may give one needs the anchor then, and only then (`draw-markers.ts`).
 
 ## Controllers (listeners & cleanup)
 
