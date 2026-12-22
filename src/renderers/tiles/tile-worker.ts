@@ -1,14 +1,23 @@
 // A worker of the tile engine: it keeps the shapes and surfaces it is sent and paints the tiles it is asked for
 import { type IconList, isIconList } from "./icon-list";
 import { createIconPainter } from "./icon-painter";
-import { type Frame, getStarts, traceArea, traceDashes, traceLine } from "./local-path";
-import { type Box, getLineIn, getRings, getTrack, intersects, type Ring, type Track } from "./path-geometry";
+import { type Frame, getStarts, traceArea, traceDashes, traceLine, type Walk } from "./local-path";
+import {
+  BEND_REACH,
+  getCoastWalk,
+  getCourseTrack,
+  getPath,
+  isNaturalShape,
+  type NaturalShape,
+  traceRiver
+} from "./natural-shape";
+import { type Box, getLineIn, getRings, getTrack, intersects, pad, type Ring, type Track } from "./path-geometry";
 import type { Drawing } from "./symbol-drawing";
 import type { MapSize, Tile } from "./tile-grid";
 import { type Canvas2D, type IconOp, type Outline, type PaintOp, paintTile } from "./tile-painter";
 
-/** what an op names: an outline as path data, or icons at their places */
-export type Shape = string | IconList;
+/** what an op names: an outline as path data, one with more to it up close, or icons at their places */
+export type Shape = string | NaturalShape | IconList;
 
 export type TileMessage =
   | { type: "shapes"; shapes: [id: string, shape: Shape | null][] } // null: the shape is gone
@@ -28,15 +37,21 @@ interface RingOutline extends Outline {
   starts?: Float64Array;
 }
 
-const shapes = new Map<string, { d: Shape; outlines?: RingOutline[] }>();
+interface KnownShape {
+  d: Shape;
+  outlines?: RingOutline[];
+  course?: Track; // of a river
+}
+
+const shapes = new Map<string, KnownShape>();
 const symbols = new Map<string, Drawing>();
 const surfaces = new Map<string, PaintOp[]>();
 
 /** the outlines of a shape, made when a tile first needs them. A path that cannot be split is one outline everywhere */
 function getOutlines(id: string): RingOutline[] {
   const shape = shapes.get(id);
-  const d = shape?.d;
-  if (!shape || typeof d !== "string") return [];
+  const d = getPath(shape?.d);
+  if (!shape || d === undefined) return [];
   shape.outlines ??= getRings(d)?.map(ring => ({ box: ring.box, path: new Path2D(ring.d), ring })) ?? [
     { box: { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity }, path: new Path2D(d) }
   ];
@@ -60,16 +75,17 @@ function getLine(id: string, box: Box, isDashed: boolean): Path2D | null {
 function trace(
   id: string,
   box: Box,
-  { x, y, density }: Frame,
-  draw: (track: Track, outline: RingOutline, path: Path2D) => boolean
+  { x, y, density, map }: Frame,
+  draw: (track: Track, outline: RingOutline, path: Path2D, walk?: Walk) => boolean
 ): Path2D | null {
   const path = new Path2D();
   let isDrawn = false;
+  const walk = isNaturalShape(shapes.get(id)?.d) ? getCoastWalk({ density, map }) : undefined;
   for (const outline of getOutlines(id)) {
-    if (!intersects(outline.box, box)) continue;
+    if (!intersects(outline.box, pad(box, walk?.reach ?? 0))) continue;
     if (outline.ring) outline.track ??= getTrack(outline.ring.d);
     if (outline.track) {
-      if (draw(outline.track, outline, path)) isDrawn = true;
+      if (draw(outline.track, outline, path, walk)) isDrawn = true;
       continue;
     }
     path.addPath(outline.path, new DOMMatrix([density, 0, 0, density, -x * density, -y * density]));
@@ -78,12 +94,19 @@ function trace(
   return isDrawn ? path : null;
 }
 
-const getLocalArea = (id: string, box: Box, frame: Frame): Path2D | null =>
-  trace(id, box, frame, (track, _, path) => traceArea(track, box, frame, path));
+function getLocalArea(id: string, box: Box, frame: Frame): Path2D | null {
+  const shape = shapes.get(id);
+  if (!isNaturalShape(shape?.d) || !shape.d.course)
+    return trace(id, box, frame, (track, _, path, walk) => traceArea(track, box, frame, path, walk));
+  if (!getOutlines(id).some(outline => intersects(outline.box, pad(box, BEND_REACH)))) return null;
+  shape.course ??= getCourseTrack(shape.d.course);
+  const path = new Path2D();
+  return shape.course && traceRiver(shape.d.course, shape.course, box, frame, path) ? path : null;
+}
 
 const getLocalLine = (id: string, box: Box, frame: Frame, dash: number[]): Path2D | null =>
-  trace(id, box, frame, (track, outline, path) => {
-    if (!dash.length) return traceLine(track, box, frame, path);
+  trace(id, box, frame, (track, outline, path, walk) => {
+    if (!dash.length) return traceLine(track, box, frame, path, walk);
     outline.starts ??= getStarts(track);
     return traceDashes(track, outline.starts, dash, box, frame, path);
   });

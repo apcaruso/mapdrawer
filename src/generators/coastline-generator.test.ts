@@ -99,6 +99,43 @@ describe("getFeaturePath", () => {
     expect(changed.length).toBeLessThan(a.length / 4); // a stream-indexed noise changed every one of them
   });
 
+  it("leaves a burg by the water on land, whatever its coast does", () => {
+    const cells = { burg: [1] };
+    for (const [type, x] of [
+      ["island", 10.1], // the shore is at 10: a port stands right by it
+      ["lake", 9.9]
+    ] as const) {
+      const feature = { ...island, type } as Feature;
+      const burg = { i: 1, x, y: 50 };
+      Object.assign(pack, { cells, burgs: [0, burg] });
+      Object.assign(pack.vertices, { c: [[0], [0], [0], [0]] });
+      for (let seed = 1; seed < 40; seed++) {
+        options.map.seed = String(seed);
+        const { points } = Coastline.getFeatureShape(feature);
+        const isInside = points.reduce((inside, [ax, ay], i) => {
+          const [bx, by] = points[(i + 1) % points.length];
+          return ay > burg.y !== by > burg.y && burg.x < ax + ((burg.y - ay) * (bx - ax)) / (by - ay)
+            ? !inside
+            : inside;
+        }, false);
+        expect(isInside).toBe(type === "island");
+        const nearest = Math.min(...points.map(point => Math.hypot(point[0] - burg.x, point[1] - burg.y)));
+        expect(nearest).toBeGreaterThan(0.19);
+      }
+    }
+  });
+
+  it("follows a burg that moves along the shore", () => {
+    const burg = { i: 1, x: 10.1, y: 50 };
+    Object.assign(pack, { cells: { burg: [1] }, burgs: [0, burg] });
+    Object.assign(pack.vertices, { c: [[0], [0], [0], [0]] });
+    const path = Coastline.getFeaturePath(island);
+    burg.y = 60;
+    expect(Coastline.getFeaturePath(island)).not.toBe(path);
+    burg.y = 50;
+    expect(Coastline.getFeaturePath(island)).toBe(path);
+  });
+
   it("builds a coastline once: a markup hands the same ring to a new feature object", () => {
     const fractalize = vi.spyOn(Coastline, "fractalize");
     options.map.seed = "ring";

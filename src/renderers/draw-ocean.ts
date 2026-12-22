@@ -8,6 +8,7 @@ import { drawCoastalBands, getCoastalBandReach, hideBands, removeCoastalBands } 
 import { getFeatureShape } from "./draw-landmass";
 import { getLineStyle } from "./tiles/line-style";
 import type { PaintOp } from "./tiles/tile-painter";
+import type { Shape } from "./tiles/tile-worker";
 import { type SurfaceParams, Tiles } from "./tiles/tiles";
 
 /**
@@ -130,7 +131,7 @@ function describeWaves(group: Element): SurfaceParams | null {
     { shape, fill: "#000", rule: "nonzero", cut: true },
     ...(waveHalo > 0 ? [{ shape, stroke: "#000", width: waveHalo, join: "round" as const, cut: true }] : [])
   ]);
-  const shapes: [string, string][] = [["oceanWaves", path.getAttribute("d")!], ...land];
+  const shapes: [string, Shape][] = [["oceanWaves", path.getAttribute("d")!], ...land];
   return { group, shapes, ops: [{ ...line, shape: "oceanWaves", alpha }, ...clear] };
 }
 

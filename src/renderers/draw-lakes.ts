@@ -4,6 +4,7 @@ import { getFeatureShape, getLandShapes, getWaterCover } from "./draw-landmass";
 import { getLakeRipples } from "./lake-ripples";
 import { getShadow } from "./tiles/filter-style";
 import { getLineStyle } from "./tiles/line-style";
+import { getPath } from "./tiles/natural-shape";
 import { type Box, getBox } from "./tiles/path-geometry";
 import { isWithin } from "./tiles/tile-grid";
 import type { PaintOp } from "./tiles/tile-painter";
@@ -102,7 +103,7 @@ function describeRipples(group: Element): { shapes: [string, string][]; ops: Pai
   if (!paths.length) return { shapes: [], ops: [] };
   const getShape = (feature: Feature) => {
     const [shape, d] = getFeatureShape(feature);
-    return { shape, box: getBox(d) ?? { x0: 0, y0: 0, x1: 0, y1: 0 } };
+    return { shape, box: getBox(getPath(d)!) ?? { x0: 0, y0: 0, x1: 0, y1: 0 } };
   };
   const getArea = ({ x0, y0, x1, y1 }: Box) => (x1 - x0) * (y1 - y0);
   const islands = getLakeIslands().map(getShape);

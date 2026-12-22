@@ -4,11 +4,16 @@ import { setViewportTransform } from "@/components/viewport";
 
 const point = vi.hoisted(() => ({ at: [0, 0] as [number, number] }));
 vi.mock("@/utils/nodeUtils", () => ({ getPointer: () => point.at }));
+const coast = vi.hoisted(() => ({ isNatural: false }));
+vi.mock("@/generators/coastline-generator", () => ({ Coastline: { isNatural: () => coast.isNatural } }));
 
 import { findTarget } from "./line-finder";
 
 beforeEach(() => {
   Element.prototype.checkVisibility = () => true;
+  coast.isNatural = false;
+  globalThis.pack = { features: [0, { i: 1 }] } as never;
+  globalThis.options = { map: { graph: { width: 100, height: 100 } } } as never;
   document.body.innerHTML = /* html */ `<svg><defs><path id="feature_1" d="M50,0L50,100"></path></defs>
     <g id="viewbox" data-held="">
       <rect id="land"></rect>
@@ -37,6 +42,17 @@ test("deep in the map a line is found by what passes by the pointer, the topmost
   expect(find("land", [50.004, 20])!.getAttribute("data-f")).toBe("1");
   expect(find("land", [50.006, 20])!.id).toBe("land"); // six pixels away
   expect(find("land", [70, 20])!.id).toBe("land");
+});
+
+test("a coast that is jagged up close is found where it is seen", () => {
+  const getFound = () =>
+    Array.from({ length: 81 }, (_, i) => 49.8 + i * 0.005).filter(x => find("land", [x, 20.3])!.id !== "land");
+  const [straight] = [getFound()];
+  coast.isNatural = true;
+  const bent = getFound();
+  expect(straight.every(x => Math.abs(x - 50) < 0.006)).toBe(true);
+  expect(bent.length).toBeGreaterThan(0);
+  expect(bent).not.toEqual(straight);
 });
 
 test("what lies over a line stays what is found", () => {

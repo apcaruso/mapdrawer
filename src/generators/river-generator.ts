@@ -608,7 +608,12 @@ class RiverModule {
   // Real mouth width examples: Amazon 6000m, Volga 6000m, Dniepr 3000m, Mississippi 1300m, Themes 900m,
   // Danube 800m, Daugava 600m, Neva 500m, Nile 450m, Don 400m, Wisla 300m, Pripyat 150m, Bug 140m, Muchavets 40m
   getWidth(offset: number) {
-    return rn((offset / 1.5) ** 1.8, 2); // mouth width in km
+    return rn(this.getRealWidth(offset), 2); // mouth width in km
+  }
+
+  /** How wide a river is where it is drawn that far to each side of its course: on the map it is drawn wider */
+  getRealWidth(offset: number): number {
+    return (offset / 1.5) ** 1.8;
   }
 
   // remove river and all its tributaries

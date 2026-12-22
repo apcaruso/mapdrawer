@@ -2,6 +2,7 @@ import type { Layer } from "@/components/layers";
 import { Coastline } from "@/generators/coastline-generator";
 import type { Feature } from "@/generators/features-generator";
 import type { FillOp } from "@/renderers/tiles/tile-painter";
+import type { Shape } from "@/renderers/tiles/tile-worker";
 import { type SurfaceParams, Tiles } from "@/renderers/tiles/tiles";
 import { ensureEl, findEl } from "@/utils";
 
@@ -11,14 +12,16 @@ const getLandFeatures = (): Feature[] => pack.features.filter(feature => feature
 // by first cell: an edit that splits an island renumbers the features after it, and those have not changed
 const getShapeId = (feature: Feature): string => `feature:${feature.firstCell}`;
 
+function getOutline(feature: Feature): Shape {
+  const d = Coastline.getFeaturePath(feature);
+  return Coastline.isNatural(feature) ? { d } : d;
+}
+
 /** the outline of a feature, as the tile engine names it */
-export const getFeatureShape = (feature: Feature): [string, string] => [
-  getShapeId(feature),
-  Coastline.getFeaturePath(feature)
-];
+export const getFeatureShape = (feature: Feature): [string, Shape] => [getShapeId(feature), getOutline(feature)];
 
 /** the outlines of the land and the lakes */
-export const getLandShapes = (): [string, string][] => getLandFeatures().map(getFeatureShape);
+export const getLandShapes = (): [string, Shape][] => getLandFeatures().map(getFeatureShape);
 
 /** what the land mask lets through, as fills: every island in turn, the lakes cut out of what is under them */
 export const getLandCover = (fill: string): FillOp[] =>
@@ -102,7 +105,6 @@ function drawFeaturePaths(): boolean {
 
 /** Rebuild one feature's shared path; every layer referencing it follows */
 export function drawFeaturePath(feature: Feature): void {
-  const path = Coastline.getFeaturePath(feature);
-  findEl(`feature_${feature.i}`)?.setAttribute("d", path);
-  Tiles.setShape(getShapeId(feature), path);
+  findEl(`feature_${feature.i}`)?.setAttribute("d", Coastline.getFeaturePath(feature));
+  Tiles.setShape(...getFeatureShape(feature));
 }

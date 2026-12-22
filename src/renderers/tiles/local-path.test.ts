@@ -3,7 +3,7 @@ import { type Frame, getStarts, type Pen, traceArea, traceDashes, traceLine } fr
 import { type Box, getTrack } from "./path-geometry";
 
 const box: Box = { x0: 1000, y0: 1000, x1: 1010, y1: 1010 };
-const frame: Frame = { x: 1000, y: 1000, density: 10 };
+const frame: Frame = { x: 1000, y: 1000, density: 10, map: { width: 5000, height: 5000 } };
 
 function createPen() {
   const steps: string[] = [];

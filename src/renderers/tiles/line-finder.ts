@@ -1,9 +1,11 @@
 // Deep in the map a browser takes seconds to tell whether the pointer is on a line as long as a coast. There it leaves
 // out the lines shown as tiles (see index.css), and they are found here: by the stretches around the pointer alone
 import { viewport } from "@/components/viewport";
+import { Coastline } from "@/generators/coastline-generator";
 import { getPointer } from "@/utils/nodeUtils";
 import { traceLine } from "./local-path";
-import { type Box, getRings, getTrack, intersects, type Track } from "./path-geometry";
+import { getCoastWalk } from "./natural-shape";
+import { type Box, getRings, getTrack, intersects, pad, type Track } from "./path-geometry";
 
 const REACH = 5; // pixels between the pointer and a line it is on
 const LINES = '[data-tiles-hit="stroke"] > :is(path[id], use[data-f])'; // the ones that stand for something
@@ -24,9 +26,13 @@ function getLine(element: Element): Line {
 const pen = { moveTo() {}, lineTo() {}, bezierCurveTo() {}, closePath() {} };
 
 function isLineIn(element: Element, box: Box): boolean {
-  const frame = { x: box.x0, y: box.y0, density: 1 };
+  const { width, height } = options.map.graph;
+  const frame = { x: box.x0, y: box.y0, density: viewport.scale, map: { width, height } };
+  const feature = pack.features[Number(element.getAttribute("data-f"))];
+  const walk = feature && Coastline.isNatural(feature) ? getCoastWalk(frame) : undefined;
   return getLine(element).rings.some(
-    ({ box: around, track }) => track && intersects(around, box) && traceLine(track, box, frame, pen)
+    ({ box: around, track }) =>
+      track && intersects(around, pad(box, walk?.reach ?? 0)) && traceLine(track, box, frame, pen, walk)
   );
 }
 

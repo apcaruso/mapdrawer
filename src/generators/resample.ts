@@ -304,13 +304,20 @@ class Resampler {
   }
 
   private restoreRoutes(parentMap: ParentMapDefinition, projection: (x: number, y: number) => [number, number]) {
+    // a burg can take another place on the new cells: the routes that met at it follow
+    const movedBurgs = new Map<string, Point>();
+    for (const { i, removed, x, y } of parentMap.pack.burgs) {
+      const burg = pack.burgs[i];
+      if (i && !removed && burg && !burg.removed) movedBurgs.set(`${x},${y}`, [burg.x, burg.y]);
+    }
+
     pack.routes = parentMap.pack.routes
       .map(route => {
         let wasInMap = true;
         const points: Point[] = [];
 
         route.points.forEach(([parentX, parentY]) => {
-          const [x, y] = projection(parentX, parentY);
+          const [x, y] = movedBurgs.get(`${parentX},${parentY}`) ?? projection(parentX, parentY);
           const inMap = this.isInMap(x, y);
           if (inMap || wasInMap) points.push([rn(x, 2), rn(y, 2)]);
           wasInMap = inMap;

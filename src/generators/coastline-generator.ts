@@ -41,11 +41,48 @@ const DEFAULT_COASTLINE: Readonly<CoastlineSettings> = {
 };
 
 const SIMPLIFICATION_TOLERANCE = 0.3;
+const SHORE = 0.3; // map units of land in front of a burg by the water, however its coast is displaced
+const SHORE_LEAST = 0.2; // and what its displacement leaves of that
 
 // noise is keyed by position, not by sequence index, so editing one vertex leaves the rest of the coast untouched
 const QUANTUM = 64; // coordinates are keyed to 1/64 of a map unit, below which a move changes nothing
 const OCTAVE_WEIGHT = 0.35; // share of the roughness field coming from the half-scale octave
 const FIELD_STRETCH = 1.9; // interpolated noise clusters around ½; spread it like the profile it replaces
+
+/** the point of an edge nearest to a place: how far it is, and at which share of the edge */
+function getDistance([x, y]: Point, [ax, ay]: Point, [bx, by]: Point): { distance: number; share: number } {
+  const [dx, dy] = [bx - ax, by - ay];
+  const share = minmax(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+  return { distance: Math.hypot(ax + share * dx - x, ay + share * dy - y), share };
+}
+
+const SQUARE = 16; // map units: the places are kept by the square they lie in
+const NONE: Point[] = [];
+
+/** tells the places that may lie near an edge, out of many */
+function findNear(places: Point[]): (a: Point, b: Point, reach: number) => Point[] {
+  const squares = new Map<number, Point[]>();
+  const getKey = (column: number, row: number) => column * 65536 + row;
+  for (const place of places) {
+    const key = getKey(Math.floor(place[0] / SQUARE), Math.floor(place[1] / SQUARE));
+    const square = squares.get(key);
+    square ? square.push(place) : squares.set(key, [place]);
+  }
+  return (a, b, reach) => {
+    if (!squares.size) return NONE;
+    const [x0, x1] = [Math.min(a[0], b[0]) - reach, Math.max(a[0], b[0]) + reach];
+    const [y0, y1] = [Math.min(a[1], b[1]) - reach, Math.max(a[1], b[1]) + reach];
+    let near = NONE;
+    for (let column = Math.floor(x0 / SQUARE); column <= Math.floor(x1 / SQUARE); column++) {
+      for (let row = Math.floor(y0 / SQUARE); row <= Math.floor(y1 / SQUARE); row++) {
+        for (const place of squares.get(getKey(column, row)) ?? NONE) {
+          if (place[0] >= x0 && place[0] <= x1 && place[1] >= y0 && place[1] <= y1) near = [...near, place];
+        }
+      }
+    }
+    return near;
+  };
+}
 
 /** Owns the coastline settings, the fractal displacement and the path built from it: nobody else fractalizes */
 class CoastlineGenerator {
@@ -84,6 +121,11 @@ class CoastlineGenerator {
     return { ...settings, smoothThreshold: Math.min(1, smoothThreshold * lakeSmoothThreshMult) };
   }
 
+  /** Whether a shore is jagged up close too: one made smooth stays so */
+  isNatural(feature: Pick<Feature, "type" | "coastline">): boolean {
+    return this.shoreSettings(feature).enabled;
+  }
+
   /** The polygon a feature's coastline is built from: its vertices, simplified and clipped to the map */
   getFeatureOutline(feature: Feature): Point[] {
     const points = feature.vertices.map(vertex => pack.vertices.p[vertex]);
@@ -93,7 +135,58 @@ class CoastlineGenerator {
     }
 
     const simplifiedPoints = simplify(points, SIMPLIFICATION_TOLERANCE);
-    return clipPoly(simplifiedPoints, options.map.graph.width, options.map.graph.height, 1);
+    const outline = clipPoly(simplifiedPoints, options.map.graph.width, options.map.graph.height, 1);
+    return this.leadAroundBurgs(outline, this.getShoreBurgs(feature), feature.type === "lake");
+  }
+
+  /** The burgs of the cells a feature outline runs along */
+  private getShoreBurgs(feature: Feature): Point[] {
+    const found = new Set<number>();
+    for (const vertex of feature.vertices) {
+      for (const cellId of pack.vertices.c?.[vertex] ?? []) if (pack.cells.burg?.[cellId]) found.add(cellId);
+    }
+    return Array.from(found, cellId => pack.burgs[pack.cells.burg[cellId]])
+      .filter(burg => burg && !burg.removed)
+      .map(({ x, y }) => [x, y]);
+  }
+
+  /** A burg stands on land: the outline gets a point in front of each one it comes too close to */
+  private leadAroundBurgs(outline: Point[], burgs: Point[], isLake: boolean): Point[] {
+    if (outline.length < 3 || !burgs.length) return outline;
+    const getNear = findNear(burgs);
+    const nearest = new Map<Point, { index: number; distance: number; share: number }>();
+    let area = 0;
+    outline.forEach((a, index) => {
+      const b = outline[(index + 1) % outline.length];
+      area += a[0] * b[1] - b[0] * a[1];
+      if (this.isOnBorder(a) && this.isOnBorder(b)) return;
+      for (const burg of getNear(a, b, SHORE)) {
+        const { distance, share } = getDistance(burg, a, b);
+        if (distance < (nearest.get(burg)?.distance ?? 2 * SHORE)) nearest.set(burg, { index, distance, share });
+      }
+    });
+    if (!nearest.size) return outline;
+
+    const side = area > 0 === isLake ? -1 : 1; // of an edge, where the land is
+    const points = [...outline];
+    // from the last edge to the first, and along each: what is added moves none of the ones still to come
+    const order = [...nearest].sort(([, a], [, b]) => b.index - a.index || b.share - a.share);
+    for (const [[x, y], { index, distance, share }] of order) {
+      const next = (index + 1) % outline.length;
+      const [a, b] = [outline[index], outline[next]];
+      const length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      const [nx, ny] = [(-(b[1] - a[1]) / length) * side, ((b[0] - a[0]) / length) * side]; // toward the land
+      const depth = (x - a[0]) * nx + (y - a[1]) * ny < 0 ? -distance : distance;
+      if (depth >= SHORE) continue;
+      const front = SHORE + (SHORE - depth) / 3; // an arc bent by a point goes three quarters of the way to it
+      const point: Point = [x - nx * front, y - ny * front];
+
+      // a corner of the outline that is the nearest itself gives way to the point
+      const corner = share < 0.1 ? a : share > 0.9 ? b : null;
+      if (!corner) points.splice(index + 1, 0, point);
+      else if (!this.isOnBorder(corner) && points.includes(corner)) points[points.indexOf(corner)] = point;
+    }
+    return points;
   }
 
   /** The feature outline displaced into its coastline. Seeded per feature, so it keeps its shape no matter what else was generated or drawn before */
@@ -102,11 +195,12 @@ class CoastlineGenerator {
     if (outline.length < 3 || !settings.enabled) return { points: outline, origIndices: outline.map((_, i) => i) };
 
     const seed = this.featureSeed(feature.i, settings);
-    const key = `${seed}|${JSON.stringify(settings)}`;
+    const burgs = this.getShoreBurgs(feature);
+    const key = `${seed}|${JSON.stringify(settings)}|${burgs.join()}`;
     const cached = this.shapes.get(feature);
     if (cached?.key === key && this.sameOutline(cached.outline, outline)) return cached.shape;
 
-    const shape = this.fractalize(outline, seed, settings);
+    const shape = this.fractalize(outline, seed, settings, burgs);
     this.shapes.set(feature, { key, outline, shape });
     return shape;
   }
@@ -120,33 +214,54 @@ class CoastlineGenerator {
     const { width, height } = options.map.graph;
     const key = `${this.featureSeed(feature.i, settings)}|${JSON.stringify(settings)}|${width}x${height}`;
     const cached = this.paths.get(feature.i);
-    if (cached?.key === key && this.sameRing(cached.ring, feature.vertices)) return cached.path;
+    if (cached?.key === key && this.sameRing(cached.ring, feature)) return cached.path;
 
     const outline = this.getFeatureOutline(feature);
     const path = outline.length ? `${this.buildPath(this.getFeatureShape(feature, outline), 1)}Z` : "";
-    this.paths.set(feature.i, { key, ring: this.getRing(feature.vertices), path });
+    this.paths.set(feature.i, { key, ring: this.getRing(feature), path });
     return path;
   }
 
-  /** the positions of a vertex chain, flat: what a cached path was built from */
-  private getRing(vertices: number[]): Float64Array {
-    const ring = new Float64Array(vertices.length * 2);
+  /** the positions of a vertex chain and what tells the burgs along it, flat: what a cached path was built from */
+  private getRing({ vertices }: Feature): Float64Array {
+    const ring = new Float64Array(vertices.length * 2 + 1);
     vertices.forEach((vertex, i) => {
       const point = pack.vertices.p[vertex];
       ring[i * 2] = point?.[0] ?? Number.NaN; // an unknown vertex never matches
       ring[i * 2 + 1] = point?.[1] ?? Number.NaN;
     });
+    ring[vertices.length * 2] = this.getBurgsKey(vertices);
     return ring;
   }
 
-  private sameRing(ring: Float64Array, vertices: number[]): boolean {
-    if (ring.length !== vertices.length * 2) return false;
+  private sameRing(ring: Float64Array, { vertices }: Feature): boolean {
+    if (ring.length !== vertices.length * 2 + 1) return false;
     const { p } = pack.vertices;
     for (let i = 0; i < vertices.length; i++) {
       const point = p[vertices[i]];
       if (point?.[0] !== ring[i * 2] || point[1] !== ring[i * 2 + 1]) return false;
     }
-    return true;
+    return ring[vertices.length * 2] === this.getBurgsKey(vertices);
+  }
+
+  /** a number that changes when a burg along a vertex chain comes, goes or moves */
+  private getBurgsKey(vertices: number[]): number {
+    const { burgs, vertices: all } = pack;
+    const { burg } = pack.cells ?? {};
+    if (!burg || !burgs || !all.c) return 0;
+    let key = 0;
+    let last = 0; // most cells have several vertices in a row
+    for (let i = 0; i < vertices.length; i++) {
+      const cells = all.c[vertices[i]];
+      for (let j = 0; j < cells.length; j++) {
+        const burgId = burg[cells[j]];
+        if (!burgId || burgId === last) continue;
+        last = burgId;
+        const { x, y, removed } = burgs[burgId];
+        if (!removed) key = (Math.imul(key, 31) + Math.round(x * 100) * 40503 + Math.round(y * 100)) | 0;
+      }
+    }
+    return key;
   }
 
   /** Roughness of the field along a line of points: which stretches of a coast are jagged and which stay calm */
@@ -170,11 +285,15 @@ class CoastlineGenerator {
     return spread ** settings.roughnessContrast;
   }
 
-  /** Displace a polygon into a naturalistic coastline. Deterministic: the same seed and settings repeat the shape */
-  fractalize(points: Point[], seed: number, settings = this.settings): FractalizedShape {
+  /**
+   * Displace a polygon into a naturalistic coastline, never across a burg. Deterministic: the same seed and settings
+   * repeat the shape
+   */
+  fractalize(points: Point[], seed: number, settings = this.settings, burgs: Point[] = []): FractalizedShape {
     const n = points.length;
     const resultPts: Point[] = [];
     const origIndices: number[] = [];
+    const getNear = findNear(burgs);
 
     for (let i = 0; i < n; i++) {
       origIndices.push(resultPts.length);
@@ -183,7 +302,8 @@ class CoastlineGenerator {
       const [a, b] = [points[i], points[(i + 1) % n]];
       if (this.isOnBorder(a) && this.isOnBorder(b)) continue; // skip edges running along the map border
 
-      this.subdivideEdge(a, b, settings.maxDepth, settings.baseAmplitude, seed, resultPts, settings);
+      const near = getNear(a, b, Math.hypot(b[0] - a[0], b[1] - a[1]));
+      this.subdivideEdge(a, b, settings.maxDepth, settings.baseAmplitude, seed, resultPts, settings, near);
     }
 
     return { points: resultPts, origIndices };
@@ -197,7 +317,8 @@ class CoastlineGenerator {
     amplitude: number,
     seed: number,
     resultPts: Point[],
-    settings: CoastlineSettings
+    settings: CoastlineSettings,
+    burgs: Point[]
   ): void {
     const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
     const len = Math.sqrt(dx * dx + dy * dy);
@@ -207,13 +328,22 @@ class CoastlineGenerator {
     const roughness = this.roughnessAt(seed, mx, my, settings);
     if (roughness < settings.smoothThreshold) return;
 
-    const disp = (this.segmentNoise(seed, a, b, depth) - 0.5) * Math.sqrt(len) * amplitude * roughness;
-    const mid: Point = [mx + (-dy / len) * disp, my + (dx / len) * disp];
+    const shift = (this.segmentNoise(seed, a, b, depth) - 0.5) * Math.sqrt(len) * amplitude * roughness;
+    const displace = (by: number): Point => [mx + (-dy / len) * by, my + (dx / len) * by];
+    const isClear = (by: number) => burgs.every(burg => !this.isSwept(burg, a, displace(by), b));
+    const mid = displace(isClear(shift) ? shift : isClear(-shift) ? -shift : 0);
 
     const nextAmp = amplitude * settings.amplitudeDecay;
-    this.subdivideEdge(a, mid, depth - 1, nextAmp, seed, resultPts, settings);
+    this.subdivideEdge(a, mid, depth - 1, nextAmp, seed, resultPts, settings, burgs);
     resultPts.push(mid);
-    this.subdivideEdge(mid, b, depth - 1, nextAmp, seed, resultPts, settings);
+    this.subdivideEdge(mid, b, depth - 1, nextAmp, seed, resultPts, settings, burgs);
+  }
+
+  /** whether an edge bent through a point passes over a place on its way there, or ends too near to it */
+  private isSwept([x, y]: Point, a: Point, mid: Point, b: Point): boolean {
+    const isLeft = ([ax, ay]: Point, [bx, by]: Point) => (bx - ax) * (y - ay) - (by - ay) * (x - ax) > 0;
+    if (isLeft(a, mid) === isLeft(mid, b) && isLeft(mid, b) === isLeft(b, a)) return true;
+    return Math.min(getDistance([x, y], a, mid).distance, getDistance([x, y], mid, b).distance) < SHORE_LEAST;
   }
 
   /** One displacement per segment, keyed by the segment's own ends */

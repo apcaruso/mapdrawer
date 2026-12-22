@@ -2,6 +2,7 @@ import type { Styles } from "@/generators/styles-schema";
 import { createEl, ensureEl } from "@/utils/nodeUtils";
 import { getFeatureShape } from "./draw-landmass";
 import type { FillOp, LineOp, PaintOp } from "./tiles/tile-painter";
+import type { Shape } from "./tiles/tile-worker";
 import { type SurfaceParams, Tiles } from "./tiles/tiles";
 
 type CoastalBands = Styles["ocean"]["options"]["bands"];
@@ -106,7 +107,7 @@ function removeShadeGroups(group: Element, past = 0): void {
 }
 
 interface Coast {
-  shapes: [string, string][]; // the outlines of the land
+  shapes: [string, Shape][]; // the outlines of the land
   followed: string[]; // the ones the bands follow
 }
 

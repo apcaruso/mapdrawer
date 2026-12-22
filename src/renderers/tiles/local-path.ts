@@ -1,13 +1,14 @@
 // Outlines drawn in the pixels of one tile. Deep in the map a whole outline is millions of pixels wide, past what a
 // canvas counts exactly, and its dashes are millions too: only what passes by the tile is drawn, measured from it
-import type { Box, Track } from "./path-geometry";
-import { PIECE } from "./path-geometry";
+import { type Box, PIECE, pad, type Track } from "./path-geometry";
+import type { MapSize } from "./tile-grid";
 
 /** Where the pixels of a canvas lie on the map: the point its corner shows and how many there are to a map unit */
 export interface Frame {
   x: number;
   y: number;
   density: number;
+  map: MapSize;
 }
 
 export type Pen = Pick<Path2D, "moveTo" | "lineTo" | "bezierCurveTo" | "closePath">;
@@ -15,7 +16,7 @@ export type Pen = Pick<Path2D, "moveTo" | "lineTo" | "bezierCurveTo" | "closePat
 const MAX_SPLITS = 16; // of a curve, in halves: each cuts it closer to the box
 
 /** the sides of the box the points all lie beyond, a bit for each: none for what may reach it */
-function getSides({ x0, y0, x1, y1 }: Box, p: ArrayLike<number>, at: number): number {
+export function getSides({ x0, y0, x1, y1 }: Box, p: ArrayLike<number>, at: number): number {
   const isLine = Number.isNaN(p[at + 2]);
   let sides = 15;
   for (let i = at; i < at + PIECE && sides; i += 2) {
@@ -26,10 +27,10 @@ function getSides({ x0, y0, x1, y1 }: Box, p: ArrayLike<number>, at: number): nu
   return sides;
 }
 
-type Curve = [number, number, number, number, number, number, number, number];
+export type Curve = [number, number, number, number, number, number, number, number];
 
 /** the two halves of a curve */
-function split([ax, ay, bx, by, cx, cy, dx, dy]: Curve): [Curve, Curve] {
+export function split([ax, ay, bx, by, cx, cy, dx, dy]: Curve): [Curve, Curve] {
   const [abx, aby, bcx, bcy] = [(ax + bx) / 2, (ay + by) / 2, (bx + cx) / 2, (by + cy) / 2];
   const [cdx, cdy] = [(cx + dx) / 2, (cy + dy) / 2];
   const [lx, ly, rx, ry] = [(abx + bcx) / 2, (aby + bcy) / 2, (bcx + cdx) / 2, (bcy + cdy) / 2];
@@ -49,18 +50,36 @@ function visitCurve(curve: Curve, box: Box, visit: (part: Curve, sides: number) 
   else for (const half of split(curve)) visitCurve(half, box, visit, splits - 1);
 }
 
-const getCurve = (pieces: Float64Array, at: number): Curve => Array.from(pieces.subarray(at, at + PIECE)) as Curve;
+export const getCurve = (pieces: Float64Array, at: number): Curve =>
+  Array.from(pieces.subarray(at, at + PIECE)) as Curve;
+
+type Add = (part: ArrayLike<number>, at: number, sides: number) => void;
+
+/** How an outline is followed: a piece of it in the parts to draw, each with the sides of the box it lies beyond */
+export interface Walk {
+  reach: number; // how far from the outline they may stray
+  visit: (pieces: Float64Array, at: number, box: Box, add: Add) => void;
+}
+
+const plain: Walk = {
+  reach: 0,
+  visit: (pieces, at, box, add) => {
+    const sides = getSides(box, pieces, at);
+    if (sides || Number.isNaN(pieces[at + 2])) add(pieces, at, sides);
+    else visitCurve(getCurve(pieces, at), box, (part, sides) => add(part, 0, sides));
+  }
+};
 
 /**
  * An outline that fills the box as the whole one does. What passes beyond a side of the box is drawn straight, however
  * winding: it goes around the box on the same side
  */
-export function traceArea({ pieces }: Track, box: Box, { x, y, density }: Frame, pen: Pen): boolean {
+export function traceArea({ pieces }: Track, box: Box, { x, y, density }: Frame, pen: Pen, walk = plain): boolean {
   if (!pieces.length) return false;
   let beyond = 0; // the sides all that is left out so far lies beyond
   const left = [0, 0]; // where that ends
   const toLocal = (px: number, py: number): [number, number] => [(px - x) * density, (py - y) * density];
-  const add = (part: ArrayLike<number>, at: number, sides: number): void => {
+  const add: Add = (part, at, sides) => {
     if (beyond && !(beyond & sides)) pen.lineTo(...toLocal(left[0], left[1]));
     if (sides) {
       beyond = beyond & sides || sides;
@@ -72,11 +91,7 @@ export function traceArea({ pieces }: Track, box: Box, { x, y, density }: Frame,
   };
 
   pen.moveTo(...toLocal(pieces[0], pieces[1]));
-  for (let at = 0; at < pieces.length; at += PIECE) {
-    const sides = getSides(box, pieces, at);
-    if (sides || Number.isNaN(pieces[at + 2])) add(pieces, at, sides);
-    else visitCurve(getCurve(pieces, at), box, (part, sides) => add(part, 0, sides));
-  }
+  for (let at = 0; at < pieces.length; at += PIECE) walk.visit(pieces, at, box, add);
   if (beyond) pen.lineTo(...toLocal(left[0], left[1]));
   pen.closePath();
   return true;
@@ -89,16 +104,23 @@ function draw(p: ArrayLike<number>, at: number, toLocal: (x: number, y: number) 
 }
 
 /** The stretches of an outline that reach the box. False when none does */
-export function traceLine({ pieces, isClosed }: Track, box: Box, { x, y, density }: Frame, pen: Pen): boolean {
+export function traceLine(
+  { pieces, isClosed }: Track,
+  box: Box,
+  { x, y, density }: Frame,
+  pen: Pen,
+  walk = plain
+): boolean {
   const toLocal = (px: number, py: number): [number, number] => [(px - x) * density, (py - y) * density];
   const count = pieces.length / PIECE;
   // a closed outline is started where it is out of sight: the line turns the corner where it closes
+  const around = pad(box, walk.reach);
   let first = 0;
-  if (isClosed) while (first < count && !getSides(box, pieces, first * PIECE)) first++;
+  if (isClosed) while (first < count && !getSides(around, pieces, first * PIECE)) first++;
   const isWhole = isClosed && first === count && count > 0;
 
   let [isDrawn, isOn] = [false, false];
-  const add = (part: ArrayLike<number>, at: number, sides: number): void => {
+  const add: Add = (part, at, sides) => {
     if (sides) {
       isOn = false;
       return;
@@ -109,9 +131,8 @@ export function traceLine({ pieces, isClosed }: Track, box: Box, { x, y, density
   };
   for (let index = 0; index < count; index++) {
     const at = ((first + index) % count) * PIECE;
-    const sides = getSides(box, pieces, at);
-    if (sides || isWhole || Number.isNaN(pieces[at + 2])) add(pieces, at, sides);
-    else visitCurve(getCurve(pieces, at), box, (part, sides) => add(part, 0, sides));
+    if (isWhole && walk === plain) add(pieces, at, 0);
+    else walk.visit(pieces, at, box, add);
   }
   if (isWhole) pen.closePath();
   return isDrawn;

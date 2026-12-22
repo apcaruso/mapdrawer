@@ -6,6 +6,7 @@ import { getHold, isMapPictured } from "@/components/viewport";
 import { Styles } from "@/generators/styles";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
 import { getIconsBox, getIconsChange, isIconList, isSameIcons } from "./icon-list";
+import { BEND_REACH, getPath, isNaturalShape } from "./natural-shape";
 import { type Box, getBox, getChangedBox, intersects, pad, shift, union } from "./path-geometry";
 import type { Drawing } from "./symbol-drawing";
 import {
@@ -292,20 +293,24 @@ function compose(surface: Surface, run: Member[], isNew: boolean): void {
 }
 
 /** A shape changed on its own: the tiles of every layer that fills it follow */
-function setShape(key: string, d: string): void {
-  if (!shapes.has(key) || shapes.get(key)!.d === d) return;
+function setShape(key: string, d: Shape): void {
+  if (!shapes.has(key) || isSameShape(shapes.get(key)!.d, d)) return;
   setShapeData(key, d);
   broadcast({ type: "shapes", shapes: [[key, d]] });
   update();
 }
 
 const isSameShape = (a: Shape | undefined, b: Shape): boolean =>
-  a === b || (isIconList(a) && isIconList(b) && isSameIcons(a, b));
+  a === b ||
+  (isIconList(a) && isIconList(b) && isSameIcons(a, b)) ||
+  (isNaturalShape(a) && isNaturalShape(b) && a.d === b.d);
 
 /** where a shape shows another picture than before; undefined: that cannot be told, or is everywhere */
 function getShapeChange(before: Shape, after: Shape, isWhole: boolean): Box | null | undefined {
-  if (typeof before === "string") return typeof after === "string" ? getChangedBox(before, after, isWhole) : undefined;
-  return typeof after === "string" ? undefined : getIconsChange(before, after);
+  if (isIconList(before)) return isIconList(after) ? getIconsChange(before, after) : undefined;
+  if (isIconList(after) || isNaturalShape(before) !== isNaturalShape(after)) return undefined;
+  const change = getChangedBox(getPath(before)!, getPath(after)!, isWhole);
+  return change && isNaturalShape(after) ? pad(change, BEND_REACH) : change;
 }
 
 function setShapeData(key: string, d: Shape): void {
@@ -398,7 +403,7 @@ function flatten(ops: PaintOp[]): FlatOp[] {
 function getShapeBox(key: string): Box | null | undefined {
   const shape = shapes.get(key);
   if (!shape) return null;
-  shape.bounds ??= { box: typeof shape.d === "string" ? getBox(shape.d) : getIconsBox(shape.d) };
+  shape.bounds ??= { box: isIconList(shape.d) ? getIconsBox(shape.d) : getBox(getPath(shape.d)!) };
   return shape.bounds.box;
 }
 

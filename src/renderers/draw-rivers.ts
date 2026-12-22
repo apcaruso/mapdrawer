@@ -1,7 +1,9 @@
 import { Layers } from "@/components/layers";
 import type { River } from "@/generators/river-generator";
 import { getLandCover, getLandShapes } from "@/renderers/draw-landmass";
+import { COURSE_STEP } from "@/renderers/tiles/natural-shape";
 import type { PaintOp } from "@/renderers/tiles/tile-painter";
+import type { Shape } from "@/renderers/tiles/tile-worker";
 import { type SurfaceParams, Tiles } from "@/renderers/tiles/tiles";
 import {
   boundsIntersect,
@@ -14,6 +16,7 @@ import type { Point } from "@/types/global";
 interface RiverShape {
   id: string;
   path: string;
+  course: Float64Array; // see NaturalShape
   x0: number;
   y0: number;
   x1: number;
@@ -25,6 +28,7 @@ const layer = ViewportLayers.register({ id: "rivers", render: reconcileRivers })
 const rendered = new WeakMap<Element, { shape: RiverShape; fill: string | null }>();
 
 const SURFACE = "rivers";
+const BANK = 0.7; // of the way from the middle of a river to a burg by it, how much is water at most
 
 let editedRiverId: string | null = null; // edited river is rendered even when off-screen
 let shapedId: string | null = null; // the river shown as a shape over the tiles: the edited one, which they leave out
@@ -127,12 +131,20 @@ function buildShape(river: River): RiverShape | null {
   let x1 = -Infinity;
   let y1 = -Infinity;
   let maxFlux = 0;
-  for (const [x, y, flux] of meanderedPoints) {
+  const course = new Float64Array(meanderedPoints.length * COURSE_STEP);
+  const burgs = cells.map(cellId => pack.burgs?.[pack.cells.burg?.[cellId]]).filter(burg => burg?.i && !burg.removed);
+  for (const [index, [x, y, flux]] of meanderedPoints.entries()) {
     if (x < x0) x0 = x;
     if (y < y0) y0 = y;
     if (x > x1) x1 = x;
     if (y > y1) y1 = y;
     if (flux > maxFlux) maxFlux = flux;
+    const half = Rivers.getOffset({ flux: maxFlux, pointIndex: index, widthFactor, startingWidth: sourceWidth });
+    // a river narrows where it passes a burg: the burg stands on its bank
+    let real = Rivers.getRealWidth(half) / 2;
+    for (const burg of burgs) real = Math.min(real, Math.sqrt((burg.x - x) ** 2 + (burg.y - y) ** 2) * BANK);
+    const at = index * COURSE_STEP;
+    [course[at], course[at + 1], course[at + 2], course[at + 3]] = [x, y, half, real];
   }
 
   // the polygon is the course inflated by its width, which peaks at the mouth
@@ -143,7 +155,15 @@ function buildShape(river: River): RiverShape | null {
     startingWidth: sourceWidth
   });
 
-  return { id: `river${i}`, path, x0: x0 - halfWidth, y0: y0 - halfWidth, x1: x1 + halfWidth, y1: y1 + halfWidth };
+  return {
+    id: `river${i}`,
+    path,
+    course,
+    x0: x0 - halfWidth,
+    y0: y0 - halfWidth,
+    x1: x1 + halfWidth,
+    y1: y1 + halfWidth
+  };
 }
 
 /** Show the rivers as tiles where they can be. The tiles go under the shapes: a river left a shape shows over them */
@@ -163,7 +183,7 @@ function describeRivers(group: Element): SurfaceParams | null {
   const ops: PaintOp[] = tiled.map(({ id }) => ({ shape: id, fill: basinColors?.get(id) ?? fill, rule: "nonzero" }));
   return {
     group,
-    shapes: [...tiled.map(({ id, path }): [string, string] => [id, path]), ...getLandShapes()],
+    shapes: [...tiled.map(({ id, path, course }): [string, Shape] => [id, { d: path, course }]), ...getLandShapes()],
     ops: [...ops, { mask: getLandCover("#000") }],
     masked: true,
     hit: "fill"

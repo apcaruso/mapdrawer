@@ -68,8 +68,8 @@ beforeEach(() => {
   styles.rivers.attrs.fill = "#5d97bb";
   styles.rivers.attrs.filter = null;
   document.body.innerHTML = '<svg id="map"><g id="rivers"></g></svg>';
-  globalThis.pack = { rivers: [river(1, 0), river(2, 500)] } as never;
-  globalThis.Rivers = { addMeandering, getRiverPath, getOffset: () => 1 } as never;
+  globalThis.pack = { rivers: [river(1, 0), river(2, 500)], cells: {} } as never;
+  globalThis.Rivers = { addMeandering, getRiverPath, getOffset: () => 1, getRealWidth: () => 0.5 } as never;
   addMeandering.mockClear();
   setViewportSize(100, 100);
   setViewportTransform(1, 0, 0);

@@ -27,6 +27,31 @@ it("resamples at the requested density and records it in the map", () => {
   }
 });
 
+describe("restoreRoutes", () => {
+  it("keeps the routes at the burgs they link when those take another place", async () => {
+    options.map.graph = { width: 100, height: 100, points: 100 };
+    Object.assign(globalThis, {
+      Pack: { findCell: (x: number) => Math.round(x) },
+      Routes: { buildLinks: () => ({}) },
+      pack: { burgs: [0, { i: 1, x: 12.5, y: 11 }, { i: 2, removed: true }], cells: { f: [] } }
+    });
+    const { Resample } = await import("./resample");
+    const burgs = [0, { i: 1, x: 10, y: 10 }, { i: 2, x: 30, y: 10 }];
+    const points = [
+      [10, 10, 0],
+      [20, 10, 1],
+      [30, 10, 2]
+    ];
+    const parentMap = { pack: { burgs, routes: [{ i: 0, group: "roads", points }] } };
+    (Resample as any).restoreRoutes(parentMap, (x: number, y: number) => [x, y]);
+    expect(pack.routes[0].points).toEqual([
+      [12.5, 11, 13],
+      [20, 10, 20],
+      [30, 10, 30]
+    ]);
+  });
+});
+
 describe("restoreJourneys", () => {
   let Resample: any;
   let Journeys: any;

@@ -151,7 +151,12 @@ describe("icon painter", () => {
   it("paints a smaller icon around the middle of the listed one", () => {
     const { log, painter, tile } = setup({ hill });
     painter.paint(tile, list(["hill", 100, 200, 16]), everywhere, 2, 0.5);
-    painter.paint(tile, list(["hill", 100, 200, 16]), everywhere, 2, 0.5, { x: 90, y: 190, density: 2 });
+    painter.paint(tile, list(["hill", 100, 200, 16]), everywhere, 2, 0.5, {
+      x: 90,
+      y: 190,
+      density: 2,
+      map: { width: 500, height: 500 }
+    });
     expect(log.filter(line => line.includes("paste"))).toEqual(["0: paste 1 104 204 8 8", "0: paste 1 28 28 16 16"]);
   });
 

@@ -206,7 +206,7 @@ function createSheet(tile: Tile, map: MapSize, painter: Painter, margin: number,
   const canvas = painter.createCanvas(TILE_PIXELS + 2 * margin);
   const density = getDensity(tile.level);
   const { x0, y0 } = pad(getTileBox(tile), (GUTTER + margin) / density);
-  const sheet = { canvas, box, density, ...(tile.level >= LOCAL_LEVEL && { frame: { x: x0, y: y0, density } }) };
+  const sheet = { canvas, box, density, ...(tile.level >= LOCAL_LEVEL && { frame: { x: x0, y: y0, density, map } }) };
   aim(sheet, tile, margin);
   canvas.beginPath();
   canvas.rect(...getRect({ x0: 0, y0: 0, x1: map.width, y1: map.height }, sheet));

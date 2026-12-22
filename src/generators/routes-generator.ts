@@ -917,9 +917,10 @@ class RoutesModule {
     default: curveCatmullRom.alpha(0.1)
   };
 
+  /** exact at its points: a route meets the burgs it links, however close one looks */
   getPath({ group, points }: { group: string; points: number[][] }): string {
     const curve = this.ROUTE_CURVES[group] || this.ROUTE_CURVES.default;
-    return roundedLine(curve)(points.map(p => [p[0], p[1]]))!;
+    return roundedLine(curve, 2)(points.map(p => [p[0], p[1]]))!;
   }
 
   getLength(routeId: number): number {
