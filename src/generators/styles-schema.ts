@@ -159,6 +159,27 @@ export const stylesSchema = z.strictObject({
   }),
   heightmap: z.strictObject({ landHeights: heights, oceanHeights: heights }),
   biomes: z.strictObject({ attrs: z.strictObject({ opacity, filter, mask }) }),
+  countryside: z
+    .strictObject({
+      attrs: z.strictObject({ opacity, filter }),
+      options: z.strictObject({
+        woods: z.string(),
+        fields: z.array(z.string()).min(1).readonly(),
+        lanes: z.string(),
+        roofs: z.string(),
+        shade: z.number().min(0).max(1)
+      })
+    })
+    .default({
+      attrs: { opacity: 0.85, filter: null },
+      options: {
+        woods: "#6f9461",
+        fields: ["#d9cf9c", "#c9d29a", "#e3d6a6", "#b9c98c", "#cdb98a"],
+        lanes: "#fbf6e6",
+        roofs: "#a4614a",
+        shade: 0.8
+      }
+    }),
   cells: z.strictObject({ attrs: z.strictObject({ opacity, ...strokeAttrs, filter, mask }) }),
   grid: z.strictObject({
     attrs: z.strictObject({ opacity, ...strokeAttrs, transform, filter, mask }),

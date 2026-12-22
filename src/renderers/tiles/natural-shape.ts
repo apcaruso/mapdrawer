@@ -4,6 +4,7 @@
 import { curveCatmullRom, line } from "d3";
 import { type Curve, type Frame, getCurve, getSides, type Pen, split, type Walk } from "./local-path";
 import { type Box, getTrack, PIECE, pad, type Track } from "./path-geometry";
+import { getNoise, mix, toShare } from "./place-noise";
 
 export interface NaturalShape {
   d: string; // the outline as it is drawn from afar
@@ -26,27 +27,11 @@ const [CALM, ROUGH] = [0.03, 0.16]; // how far a stretch is bent, to its length
 const FIELD = 2.5; // map units a calm or a rough stretch of coast goes on for
 const FINEST = 5; // pixels of the shortest stretch that is bent
 
-function mix(seed: number, value: number): number {
-  let h = Math.imul(seed ^ value, 0x5bd1e995);
-  h = Math.imul(h ^ (h >>> 13), 0x85ebca6b);
-  return h ^ (h >>> 16);
-}
-
-/** from 0 to 1 */
-const toShare = (seed: number): number => (mix(seed, 0x9e3779b9) >>> 0) / 4294967296;
-
 const getSeed = (...values: number[]): number =>
   values.reduce((seed, value) => mix(seed, Math.round(value * 1024)), values.length);
 
-/** how rough the outlines are at a place, from 0 to 1: it changes slowly from one to the next */
-function getRoughness(x: number, y: number): number {
-  const [column, row] = [Math.floor(x / FIELD), Math.floor(y / FIELD)];
-  const ease = (t: number) => t * t * (3 - 2 * t);
-  const [tx, ty] = [ease(x / FIELD - column), ease(y / FIELD - row)];
-  const corner = (dx: number, dy: number) => toShare(getSeed(column + dx, row + dy));
-  const top = corner(0, 0) * (1 - tx) + corner(1, 0) * tx;
-  return top * (1 - ty) + (corner(0, 1) * (1 - tx) + corner(1, 1) * tx) * ty;
-}
+const FIELD_SEED = 7;
+const getRoughness = (x: number, y: number): number => getNoise(FIELD_SEED, x / FIELD, y / FIELD);
 
 interface View {
   box: Box;

@@ -42,6 +42,8 @@ const DEFAULT_PRESETS: Record<string, LayerId[]> = {
   emblems: ["borders", "burgIcons", "emblems", "ice", "lakes", "rivers", "routes", "scaleBar", "states", "vignette"],
   landmass: ["scaleBar"]
 };
+// seen from close by only: it goes with every picture of the land
+for (const name in DEFAULT_PRESETS) if (name !== "landmass") DEFAULT_PRESETS[name].push("countryside");
 
 const presets: Record<string, string[]> = { ...DEFAULT_PRESETS };
 restoreCustomPresets();

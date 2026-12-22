@@ -1,5 +1,6 @@
 // Paints one tile of a surface on a canvas. A surface is a list of fills, lines and icons, painted in order; no DOM,
 // so a worker runs it
+import type { CountryOp } from "./countryside";
 import type { Frame } from "./local-path";
 import { type Box, intersects, pad, shift } from "./path-geometry";
 import { GUTTER, getDensity, getPaintedBox, getTileBox, type MapSize, TILE_SIZE, type Tile } from "./tile-grid";
@@ -45,7 +46,7 @@ export interface ShadowOp {
   shadow: { blur: number; dx: number; dy: number }; // the deviation of the blur and the offset, in map units
 }
 
-export type PaintOp = FillOp | LineOp | IconOp | MaskOp | ShadowOp;
+export type PaintOp = FillOp | LineOp | IconOp | CountryOp | MaskOp | ShadowOp;
 
 /**
  * The ops with all that has a size of its own, and not one of the map, that much smaller: how wide lines are, how far a
@@ -61,6 +62,7 @@ export function shrink(ops: PaintOp[], hold: number): PaintOp[] {
       const { blur, dx, dy } = op.shadow;
       return { shadow: { blur: blur * hold, dx: dx * hold, dy: dy * hold } };
     }
+    if ("country" in op) return op;
     if ("icons" in op) return { ...op, hold };
     if ("fill" in op) return shrinkFill(op);
     return { ...op, width: op.width * hold, ...(op.dash && { dash: op.dash.map(length => length * hold) }) };
@@ -96,12 +98,14 @@ export type Canvas2D = Pick<
   | "fill"
   | "fillRect"
   | "fillStyle"
+  | "getImageData"
   | "globalAlpha"
   | "globalCompositeOperation"
   | "lineCap"
   | "lineJoin"
   | "lineWidth"
   | "miterLimit"
+  | "putImageData"
   | "rect"
   | "restore"
   | "save"
@@ -124,13 +128,14 @@ export interface Painter {
   getLocalArea: (shape: string, box: Box, frame: Frame) => Path2D | null;
   getLocalLine: (shape: string, box: Box, frame: Frame, dash: number[]) => Path2D | null;
   paintIcons: (canvas: Canvas2D, op: IconOp, box: Box, density: number, frame?: Frame) => boolean; // false: none is there
+  paintCountry: (canvas: Canvas2D, op: CountryOp, box: Box, frame: Frame) => boolean;
   createPath: () => Path2D;
   createCanvas: (size: number) => Canvas2D; // a clear square canvas
 }
 
 export const TILE_PIXELS = TILE_SIZE + 2 * GUTTER;
 
-const LOCAL_LEVEL = 6; // from here on a tile is painted in pixels of its own: see local-path
+export const LOCAL_LEVEL = 6; // from here on a tile is painted in pixels of its own: see local-path
 
 /** what is painted on: a canvas, the part of the map it shows and how */
 interface Sheet {
@@ -185,9 +190,29 @@ export function paintTile(all: PaintOp[], tile: Tile, map: MapSize, painter: Pai
   return cut;
 }
 
+/**
+ * What can be half seen through would be seen twice where a tile lies over its neighbour: there each of them has so
+ * much less of it that the two together come to what it was
+ */
+export function thinEdges(canvas: Pick<Canvas2D, "getImageData" | "putImageData">, size: number): void {
+  const wide = 2 * GUTTER;
+  const sides = [
+    [0, 0, size, wide],
+    [0, size - wide, size, wide],
+    [0, 0, wide, size],
+    [size - wide, 0, wide, size]
+  ];
+  for (const [x, y, width, height] of sides) {
+    const image = canvas.getImageData(x, y, width, height);
+    for (let i = 3; i < image.data.length; i += 4) image.data[i] = 255 * (1 - Math.sqrt(1 - image.data[i] / 255));
+    canvas.putImageData(image, x, y);
+  }
+}
+
 /** false when the op leaves the tile as it was */
-function paintOp(sheet: Sheet, op: FillOp | LineOp | IconOp, painter: Painter): boolean {
+function paintOp(sheet: Sheet, op: FillOp | LineOp | IconOp | CountryOp, painter: Painter): boolean {
   if ("stroke" in op) return paintLine(sheet, op, painter);
+  if ("country" in op) return sheet.frame ? painter.paintCountry(sheet.canvas, op, sheet.box, sheet.frame) : false;
   if (!("icons" in op)) return paintFill(sheet, op, painter);
   const { canvas, box, density, frame } = sheet;
   canvas.globalCompositeOperation = "source-over";

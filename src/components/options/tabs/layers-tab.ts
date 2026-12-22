@@ -17,6 +17,7 @@ export const LAYER_TOGGLES = new Map<LayerId, LayerButton>([
   ["heightmap", { label: "<u>H</u>eightmap", shortcut: "KeyH" }],
   ["lakes", { label: "Lakes", shortcut: "KeyQ" }],
   ["biomes", { label: "<u>B</u>iomes", shortcut: "KeyB" }],
+  ["countryside", { label: "Countryside" }],
   ["cells", { label: "C<u>e</u>lls", shortcut: "KeyE" }],
   ["grid", { label: "Grid", shortcut: "Semicolon", hint: "; (semicolon)" }],
   ["coordinates", { label: "C<u>o</u>ordinates", shortcut: "KeyO" }],

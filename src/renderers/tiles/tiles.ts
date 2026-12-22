@@ -5,6 +5,7 @@ import type { LayerId } from "@/components/layers";
 import { getHold, isMapPictured } from "@/components/viewport";
 import { Styles } from "@/generators/styles";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
+import { type CountryOp, getCountryChange, isCountryside } from "./countryside";
 import { getIconsBox, getIconsChange, isIconList, isSameIcons } from "./icon-list";
 import { BEND_REACH, getPath, isNaturalShape } from "./natural-shape";
 import { type Box, getBox, getChangedBox, intersects, pad, shift, union } from "./path-geometry";
@@ -35,6 +36,7 @@ export interface SurfaceParams {
   ops: PaintOp[];
   masked?: boolean; // the tiles carry the mask of the group, which is taken off it meanwhile
   filtered?: boolean; // and its filter, likewise
+  from?: number; // the first level that shows anything: nothing is painted before
   hit?: "stroke" | "fill"; // the shapes stay in the group, unseen, for the pointer to find: by their outline or inside
   drawShapes?: (group: Element) => void; // the same picture as SVG shapes, for a file; not for shapes that stay
 }
@@ -77,6 +79,7 @@ interface Surface {
   host: Member; // the one the tiles lie in
   paint: PaintOp[]; // what the workers paint: the ops of the members, one after the other
   ops: FlatOp[];
+  from: number; // see SurfaceParams
   size: string; // of the map the tiles were painted for, and the pixel ratio of the screen
   version: number;
   level: number; // the level shown on top
@@ -103,6 +106,7 @@ export const TILED_LAYERS: LayerId[] = [
   "ocean",
   "landmass",
   "heightmap",
+  "countryside",
   "coastline",
   "borders",
   "relief",
@@ -281,7 +285,8 @@ function compose(surface: Surface, run: Member[], isNew: boolean): void {
   const ops = flatten(paint);
   const change = isNew ? EVERYWHERE : getOpsChange(surface.ops, ops);
   invalidate(surface, change);
-  Object.assign(surface, { members: run, host, paint, ops });
+  const from = Math.min(...run.map(({ params }) => params.from ?? BASE_LEVEL));
+  Object.assign(surface, { members: run, host, paint, ops, from });
   for (const member of run) member.surface = surface;
   const { container } = surface;
   const { group } = host.params;
@@ -303,12 +308,14 @@ function setShape(key: string, d: Shape): void {
 const isSameShape = (a: Shape | undefined, b: Shape): boolean =>
   a === b ||
   (isIconList(a) && isIconList(b) && isSameIcons(a, b)) ||
-  (isNaturalShape(a) && isNaturalShape(b) && a.d === b.d);
+  (isNaturalShape(a) && isNaturalShape(b) && a.d === b.d) ||
+  (isCountryside(a) && isCountryside(b) && getCountryChange(a, b) === null);
 
 /** where a shape shows another picture than before; undefined: that cannot be told, or is everywhere */
 function getShapeChange(before: Shape, after: Shape, isWhole: boolean): Box | null | undefined {
   if (isIconList(before)) return isIconList(after) ? getIconsChange(before, after) : undefined;
-  if (isIconList(after) || isNaturalShape(before) !== isNaturalShape(after)) return undefined;
+  if (isCountryside(before)) return isCountryside(after) ? getCountryChange(before, after) : undefined;
+  if (isIconList(after) || isCountryside(after) || isNaturalShape(before) !== isNaturalShape(after)) return undefined;
   const change = getChangedBox(getPath(before)!, getPath(after)!, isWhole);
   return change && isNaturalShape(after) ? pad(change, BEND_REACH) : change;
 }
@@ -384,10 +391,10 @@ const isWanted = (surface: Surface, tile: Tile): boolean => tile.level === BASE_
 
 function flatten(ops: PaintOp[]): FlatOp[] {
   const still = { dx: 0, dy: 0, reach: 0, isDashed: false };
-  const toFlat = (op: FillOp | LineOp | IconOp, prefix: string): FlatOp => ({
+  const toFlat = (op: FillOp | LineOp | IconOp | CountryOp, prefix: string): FlatOp => ({
     ...still,
     key: prefix + JSON.stringify(op),
-    shape: "icons" in op ? op.icons : op.shape,
+    shape: "icons" in op ? op.icons : "country" in op ? op.country : op.shape,
     ...("stroke" in op && { reach: getLineReach(op), isDashed: Boolean(op.dash?.length) }),
     ...("fill" in op && { dx: op.dx ?? 0, dy: op.dy ?? 0 })
   });
@@ -403,6 +410,7 @@ function flatten(ops: PaintOp[]): FlatOp[] {
 function getShapeBox(key: string): Box | null | undefined {
   const shape = shapes.get(key);
   if (!shape) return null;
+  if (isCountryside(shape.d)) return undefined;
   shape.bounds ??= { box: isIconList(shape.d) ? getIconsBox(shape.d) : getBox(getPath(shape.d)!) };
   return shape.bounds.box;
 }
@@ -466,6 +474,7 @@ function createSurface(host: Member): Surface {
     host,
     paint: [],
     ops: [],
+    from: BASE_LEVEL,
     size: "",
     version: 0,
     level: BASE_LEVEL,
@@ -531,8 +540,9 @@ function update(): void {
     Object.assign(surface, { size, level });
 
     const wanted = new Map<string, Tile>();
-    for (const tile of [...getTiles(everywhere, BASE_LEVEL, map), ...(isFollowing ? getTiles(bounds, level, map) : [])])
-      wanted.set(getTileKey(tile), tile);
+    const base = surface.from > BASE_LEVEL ? [] : getTiles(everywhere, BASE_LEVEL, map);
+    const top = isFollowing && level >= surface.from ? getTiles(bounds, level, map) : [];
+    for (const tile of [...base, ...top]) wanted.set(getTileKey(tile), tile);
     for (const [key, tile] of wanted) {
       if (surface.tiles.has(key)) continue;
       const state = { ...tile, key, box: getTileBox(tile), wanted: surface.version, shown: -1, pending: -1 };
@@ -647,7 +657,10 @@ function createPatch(tile: TileState, part: Box, edge: number): SVGSVGElement {
   return patch;
 }
 
-/** hand the idle workers the tiles that need paint most: the base first, then the view from its middle outwards */
+/**
+ * Hand the idle workers the tiles that need paint most: the base first, then the view from its middle outwards, the
+ * extras after the map itself
+ */
 function pump(): void {
   const workers = getPool();
   const idle = workers.filter(entry => !entry.job);
@@ -659,7 +672,7 @@ function pump(): void {
   for (const surface of surfaces.values()) {
     for (const tile of surface.tiles.values()) {
       if (tile.shown === tile.wanted || tile.pending === tile.wanted || !isWanted(surface, tile)) continue;
-      const order = tile.level !== BASE_LEVEL ? 1 : tile.shown < 0 ? 0 : 2;
+      const order = tile.level === BASE_LEVEL ? (tile.shown < 0 ? 0 : 3) : isExtra(surface) ? 2 : 1;
       const distance = Math.hypot((tile.box.x0 + tile.box.x1) / 2 - x, (tile.box.y0 + tile.box.y1) / 2 - y);
       waiting.push({ surface, tile, rank: order * 1e9 + distance });
     }
@@ -801,10 +814,14 @@ function scheduleSwap(): void {
   swapTimer = window.setTimeout(() => requestAnimationFrame(swap), wait);
 }
 
+/** whether the surface adds to a map seen from close by: painted after it, and shown once all of it is there */
+const isExtra = (surface: Surface): boolean => surface.from > BASE_LEVEL;
+
 /** whether a tile that is ready would show in the view: the ones painted ahead of a pan would not */
 function isReadyInSight(): boolean {
   const view = ViewportLayers.getVisibleBounds();
   for (const surface of surfaces.values()) {
+    if (isExtra(surface)) continue;
     for (const tile of surface.tiles.values()) if (tile.ready && intersects(tile.box, view)) return true;
   }
   return false;

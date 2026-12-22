@@ -5,6 +5,7 @@ import { drawBurgIcons } from "@/renderers/draw-burg-icons";
 import { drawCells } from "@/renderers/draw-cells";
 import { drawCoastline } from "@/renderers/draw-coastline";
 import { drawCoordinates } from "@/renderers/draw-coordinates";
+import { drawCountryside, removeCountryside } from "@/renderers/draw-countryside";
 import { drawCultures } from "@/renderers/draw-cultures";
 import { drawEmblems, removeEmblems } from "@/renderers/draw-emblems";
 import { drawGoods, removeGoods } from "@/renderers/draw-goods";
@@ -46,7 +47,9 @@ interface LayerParams<Id extends string = string> {
   attrs?: Record<string, string>; // static attributes applied to the layer group
   permanent?: boolean; // structural layer: on from the start, never turned off and never saved as state
   keepContent?: boolean; // keep the content in the DOM when the layer is turned off
+  startsOn?: boolean; // on in the maps saved before the layer was there
   draw?: (layer: Layer) => void; // renderer function
+  follows?: string[]; // layers of the data it shows too: drawn again whenever one of them is, shown or not
   erase?: (layer: Layer) => void; // custom teardown, defaults to erasing the content down to the declared children
 }
 
@@ -166,7 +169,8 @@ export class LayersRegistry<Id extends string = string> {
   /** draw the listed layers that are ON, always in layer order */
   draw(...ids: Id[]): void {
     for (const layer of this.layers) {
-      if (ids.includes(layer.id) && this.active.has(layer.id)) layer.params.draw?.(layer);
+      const isDue = ids.includes(layer.id) || layer.params.follows?.some(id => (ids as string[]).includes(id));
+      if (isDue && this.active.has(layer.id)) layer.params.draw?.(layer);
     }
   }
 
@@ -223,9 +227,9 @@ export class LayersRegistry<Id extends string = string> {
     }
 
     this.layers.sort((a, b) => ranks.get(a.id)! - ranks.get(b.id)!);
-    this.active = new Set(
-      this.layers.filter(layer => layer.params.permanent || active.includes(layer.id)).map(layer => layer.id)
-    );
+    const isOn = ({ id, params }: Layer<Id>) =>
+      params.permanent || active.includes(id) || (params.startsOn && !order.includes(id));
+    this.active = new Set(this.layers.filter(isOn).map(layer => layer.id));
     this.init();
     this.emit();
   }
@@ -297,6 +301,14 @@ const mapLayers = [
     erase: removeLakeTiles
   }),
   new Layer({ id: "biomes", parent: "viewbox", draw: drawBiomes }),
+  new Layer({
+    id: "countryside",
+    parent: "viewbox",
+    startsOn: true,
+    follows: ["landmass", "heightmap", "biomes", "population", "burgIcons"],
+    draw: drawCountryside,
+    erase: removeCountryside
+  }),
   new Layer({ id: "cells", parent: "viewbox", draw: drawCells }),
   new Layer({ id: "grid", element: "gridOverlay", parent: "viewbox", draw: drawGrid }),
   new Layer({ id: "coordinates", parent: "viewbox", draw: drawCoordinates }),

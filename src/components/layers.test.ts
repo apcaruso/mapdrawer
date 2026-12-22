@@ -302,6 +302,23 @@ describe("draw", () => {
   });
 });
 
+describe("follows", () => {
+  it("draws a layer with the ones it takes its data from, on or off, while it is on itself", () => {
+    const draw = vi.fn();
+    registry(
+      new Layer({ id: "a", element: "a-el", parent: "viewbox" }),
+      new Layer({ id: "b", element: "b-el", parent: "viewbox", follows: ["a"], draw })
+    );
+    Layers.draw("a");
+    expect(draw).not.toHaveBeenCalled();
+
+    Layers.show("b");
+    draw.mockClear();
+    Layers.draw("a");
+    expect(draw).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("setActive", () => {
   it("turns on the listed layers, turns off the rest and preserves permanent layers", () => {
     registry(
@@ -426,6 +443,17 @@ describe("restore", () => {
     // b and c follow a, the layer they were registered after
     expect(Layers.all.map(layer => layer.id)).toEqual(["d", "a", "b", "c"]);
     expect(groupIds()).toEqual(["d-el", "a-el", "b-el", "c-el"]);
+  });
+
+  it("turns on a layer the saved map did not know yet, if it is one that starts on", () => {
+    registry(
+      new Layer({ id: "a", element: "a-el", parent: "viewbox" }),
+      new Layer({ id: "b", element: "b-el", parent: "viewbox", startsOn: true })
+    );
+    Layers.restore({ order: ["a"], active: [] });
+    expect(Layers.state.active).toEqual(["b"]);
+    Layers.restore({ order: ["a", "b"], active: [] });
+    expect(Layers.state.active).toEqual([]);
   });
 
   it("round-trips the state produced by the registry", () => {

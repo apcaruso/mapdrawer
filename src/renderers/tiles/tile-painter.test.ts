@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
+import type { CountryOp } from "./countryside";
 import type { Frame } from "./local-path";
 import { type Box, intersects } from "./path-geometry";
-import { type Canvas2D, type IconOp, type Outline, type PaintOp, paintTile, shrink, TILE_PIXELS } from "./tile-painter";
+import {
+  type Canvas2D,
+  type IconOp,
+  type Outline,
+  type PaintOp,
+  paintTile,
+  shrink,
+  TILE_PIXELS,
+  thinEdges
+} from "./tile-painter";
 
 const map = { width: 1024, height: 512 };
 const tile = { level: 1, column: 1, row: 0 }; // 256..512 across, 0..256 down
@@ -76,6 +86,10 @@ function createPainter(shapes: Record<string, Record<string, Box>>) {
       paintIcons: (_: Canvas2D, { icons }: IconOp, box: Box, density: number) => {
         log.push(`icons of ${icons} in ${box.x0} ${box.y0} ${box.x1} ${box.y1} at ${density}`);
         return icons in shapes;
+      },
+      paintCountry: (_: Canvas2D, { country }: CountryOp, __: Box, { density }: Frame) => {
+        log.push(`${country} at ${density}`);
+        return country in shapes;
       },
       getLine: (shape: string, box: Box, isDashed: boolean) => {
         const names = Object.keys(shapes[shape] ?? {}).filter(name => intersects(shapes[shape][name], box));
@@ -325,5 +339,39 @@ describe("shrink", () => {
       ops[5]
     ]);
     expect(shrink(ops, 1)).toBe(ops);
+  });
+});
+
+describe("thinEdges", () => {
+  it("leaves two tiles that overlap as faint, one over the other, as each was", () => {
+    const [size, was] = [16, 128];
+    const pixels = new Uint8ClampedArray(size * size * 4).fill(was);
+    const canvas = {
+      getImageData: (x: number, y: number, width: number, height: number) => {
+        const data = new Uint8ClampedArray(width * height * 4);
+        for (let row = 0; row < height; row++) {
+          const start = ((y + row) * size + x) * 4;
+          data.set(pixels.subarray(start, start + width * 4), row * width * 4);
+        }
+        return { data, width, height } as unknown as ImageData;
+      },
+      putImageData: ({ data, width, height }: ImageData, x: number, y: number) => {
+        for (let row = 0; row < height; row++)
+          pixels.set(data.subarray(row * width * 4, (row + 1) * width * 4), ((y + row) * size + x) * 4);
+      }
+    };
+    thinEdges(canvas as unknown as Canvas2D, size);
+    const getAlpha = (x: number, y: number) => pixels[(y * size + x) * 4 + 3] / 255;
+    const over = (alpha: number, times: number) => 1 - (1 - alpha) ** times;
+    expect(getAlpha(8, 8)).toBe(was / 255);
+    for (const [x, y] of [
+      [0, 8],
+      [1, 8],
+      [15, 8],
+      [8, 1],
+      [8, 14]
+    ])
+      expect(over(getAlpha(x, y), 2)).toBeCloseTo(was / 255, 1);
+    expect(over(getAlpha(0, 0), 4)).toBeCloseTo(was / 255, 1); // four of them meet in a corner
   });
 });

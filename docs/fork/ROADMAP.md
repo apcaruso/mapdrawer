@@ -26,7 +26,7 @@
 | 7.1 — Correzioni dalla prova d'uso | ✅ | Disegnare le nazioni e cambiare vista. Vedi sotto |
 | 8 — Generatori come assistenti | ❌ scartato | Decisione dell'utente: è uno strumento per disegnare, la generazione non serve |
 | 9 — Rifinitura | in corso | Priorità: workflow fluido e nessun bug invalidante. Vedi sotto |
-| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 fatta: motore a tasselli, con mare, terre, altimetria, costa, confini, rilievo, fiumi e strade, e zoom fluido, che durante il gesto scala la mappa già disegnata senza ricalcolare i livelli della pagina; lo spostamento prepara in anticipo ciò che sta per entrare nella vista. Fase 3 fatta: zoom continuo fino a un metro per pixel, con icone, nomi e tratti fermi sullo schermo. Vedi sotto |
+| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 fatta: motore a tasselli, con mare, terre, altimetria, costa, confini, rilievo, fiumi e strade, e zoom fluido, che durante il gesto scala la mappa già disegnata senza ricalcolare i livelli della pagina; lo spostamento prepara in anticipo ciò che sta per entrare nella vista. Fase 3 fatta: zoom continuo fino a un metro per pixel, con icone, nomi e tratti fermi sullo schermo. Fase 4 fatta: costa, laghi e fiumi che si fanno più fini da vicino, e tra una città e l'altra boschi, campi, villaggi e rilievo ombreggiato. Vedi sotto |
 
 Lingua dell'interfaccia: **inglese**. Moduli nascosti: economia (beni, mercati, produzione, commercio), militare, journeys.
 
@@ -1776,6 +1776,71 @@ correzione. Agli zoom di sempre le differenze sono quelle fra due prove uguali.
 - **La larghezza dei tratti** cambia a piccoli scatti tra un livello di tasselli e il successivo.
 - **Con i tasselli spenti** le linee crescono ancora con lo zoom. Così anche il reticolo a esagoni.
 - **Oltre lo zoom 20** il puntatore non diventa una mano sopra le strade.
+- **Nessuna misura con una GPU.**
+
+### Cosa fa lo Step 10, Fase 4: dettaglio regionale, tra la mappa e la città
+
+**Il problema.** Dopo la Fase 3 si arrivava fino a un metro per pixel, ma tra lo zoom 20 e la città non c'era nulla
+di nuovo da vedere: coste lisce, fiumi larghi chilometri, strade che passavano accanto alle città, terra vuota.
+E un porto su dieci finiva disegnato in acqua, perché la costa frastagliata non sapeva dove stanno le città.
+
+**Rimedio.**
+- **Costa che rispetta le città** (`leadAroundBurgs` in `coastline-generator.ts`). Il tracciato gira attorno ai porti
+  e nessuna insenatura ne scavalca uno.
+- **Costa e laghi più fini da vicino** (`natural-shape.ts`). A ogni raddoppio dello zoom ogni tratto si piega ancora,
+  sempre allo stesso modo nello stesso posto. Tutte le pieghe insieme non si allontanano dal tracciato più di 0,2
+  unità di mappa, e le città ne distano di più: il dettaglio non può contraddire le celle.
+- **Fiumi con la larghezza vera** (`Rivers.getRealWidth`, `traceRiver`). Avvicinandosi passano dalla larghezza della
+  mappa a quella reale, ricavata dalla portata, e si stringono davanti alle città.
+- **Strade che arrivano alla città.** I punti del tracciato hanno due decimali, e sulle mappe ricampionate le strade
+  seguono la città spostata.
+- **Il paesaggio** (nuovo livello "Countryside", `draw-countryside.ts` e `tiles/countryside.ts`). Boschi dove il bioma
+  ha alberi, campi dove la popolazione rurale è più fitta, un villaggio ogni pochi chilometri di terra coltivata con
+  le stradine tra l'uno e l'altro, case attorno alle città quanto serve ai loro abitanti (120 per ettaro), rilievo
+  ombreggiato dalla luce in alto a sinistra. Compare in dissolvenza da zoom 36 circa.
+  - **Non è salvato da nessuna parte.** Ogni tassello lo ricava dalle celle e da un caso legato al luogo, quindi
+    segue le modifiche: cambiare bioma, popolazione o rilievo cambia il paesaggio lì attorno.
+  - **Agli zoom normali non costa nulla**: le celle si leggono solo quando la vista è abbastanza vicina.
+  - **Arriva dopo la mappa e tutto insieme**: i suoi tasselli si dipingono per ultimi e compaiono in una volta sola.
+  - È acceso anche nelle mappe salvate prima, si spegne dal pannello dei livelli, e *night* e *cyberpunk* hanno colori
+    loro.
+
+**Provato e scartato.**
+- *Cerchi veri per gli alberi e forme chiuse*: a Chromium servono 40–50 ms in più per tassello. Ora sono poligoni
+  aperti di pochi lati.
+- *Mostrare boschi e campi man mano che sono pronti*: ogni gruppo fa ridisegnare la vista, e a zoom 300 un
+  trascinamento costava il triplo.
+- *Rumore a valori per le montagne*: si vedeva la griglia. Ora il rilievo è fatto di pendenze.
+
+**Misure** (50k celle, tasselli accesi, vista politica, senza GPU; "Prima" è la Fase 3 con la costa nuova per lo
+spostamento, la Fase 3 per i porti).
+
+| | Prima | Dopo |
+| --- | --- | --- |
+| Porti disegnati in acqua, su due mappe | 14 su 151, 28 su 251 | 0, 0 |
+| Un tassello di paesaggio, dal più lontano al più vicino | – | 64–20 ms, in parallelo e fuori dalla pagina |
+| Trascinamento a zoom 300 / 1.200: pausa tipica | 33 / 33 ms | 33–34 / 33–34 ms |
+| Trascinamento a zoom 300 / 1.200: pezzi ridipinti | 67–118 / 66 | 86–113 / 81–86 |
+| Arrivo a zoom 40–2.400: vista completa | 1,3–1,8 s | 2,1–2,5 s (la mappa prima, il paesaggio dopo) |
+| Paesaggio dopo la modifica di un bioma, thread principale | – | meno di 1 ms a zoom normali, 24–30 ms da vicino |
+
+**Verifiche.**
+- **Aspetto a zoom 1, 3, 4 e 12**: come prima del paesaggio (al più 831 pixel diversi su 1,3 milioni, entro 11 livelli su
+  255).
+- **Tasselli vicini** dipingono le stesse cose lungo il bordo comune, a ogni livello, verificato da test. Dove due
+  tasselli semitrasparenti si sovrappongono non si vede più la riga (`thinEdges`).
+- **Andata e ritorno**: zoom avanti, indietro, modifica da lontano, annullamento e livello spento e riacceso riportano
+  alla stessa immagine.
+- Guardati tutti i 14 stili, le viste politica e fisica, porti, città interne, fiumi e montagne.
+- Test nuovi: `countryside`, `draw-countryside`, `place-noise`, `natural-shape`; ampliati `coastline-generator`,
+  `layers`, `tile-painter`.
+
+**Limiti noti.**
+- **Le case delle città sono un riempitivo**: file di case attorno al centro, senza porto, mura o piazze. La pianta
+  vera è la Fase 5.
+- **Le strade** hanno ancora uno spessore da mappa, e le stradine dei villaggi non si collegano a loro.
+- **I ghiacciai** restano poligoni dai lati dritti.
+- **Nei file esportati** (SVG, PNG) il paesaggio non c'è, nemmeno in quelli presi da vicino.
 - **Nessuna misura con una GPU.**
 
 ### Misure dopo lo Step 1

@@ -1,4 +1,5 @@
 // A worker of the tile engine: it keeps the shapes and surfaces it is sent and paints the tiles it is asked for
+import { type CountryOp, type Countryside, isCountryside, paintCountryside } from "./countryside";
 import { type IconList, isIconList } from "./icon-list";
 import { createIconPainter } from "./icon-painter";
 import { type Frame, getStarts, traceArea, traceDashes, traceLine, type Walk } from "./local-path";
@@ -14,10 +15,18 @@ import {
 import { type Box, getLineIn, getRings, getTrack, intersects, pad, type Ring, type Track } from "./path-geometry";
 import type { Drawing } from "./symbol-drawing";
 import type { MapSize, Tile } from "./tile-grid";
-import { type Canvas2D, type IconOp, type Outline, type PaintOp, paintTile } from "./tile-painter";
+import {
+  type Canvas2D,
+  type IconOp,
+  type Outline,
+  type PaintOp,
+  paintTile,
+  TILE_PIXELS,
+  thinEdges
+} from "./tile-painter";
 
-/** what an op names: an outline as path data, one with more to it up close, or icons at their places */
-export type Shape = string | NaturalShape | IconList;
+/** what an op names: an outline as path data, one with more to it up close, icons at their places, or the land itself */
+export type Shape = string | NaturalShape | IconList | Countryside;
 
 export type TileMessage =
   | { type: "shapes"; shapes: [id: string, shape: Shape | null][] } // null: the shape is gone
@@ -123,11 +132,34 @@ function paintIcons(canvas: Canvas2D, { icons: id, hold }: IconOp, box: Box, den
 }
 
 const createPath = () => new Path2D();
-const painter = { getOutlines, getLine, getLocalArea, getLocalLine, paintIcons, createPath, createCanvas };
+
+function createPicture(pixels: Uint8ClampedArray<ArrayBuffer>, size: number): OffscreenCanvas {
+  const picture = new OffscreenCanvas(size, size);
+  picture.getContext("2d")!.putImageData(new ImageData(pixels, size, size), 0, 0);
+  return picture;
+}
+
+function paintCountry(canvas: Canvas2D, op: CountryOp, box: Box, frame: Frame): boolean {
+  const country = shapes.get(op.country)?.d;
+  return isCountryside(country) && paintCountryside(canvas, country, op, box, frame, { createPath, createPicture });
+}
+
+const painter = {
+  getOutlines,
+  getLine,
+  getLocalArea,
+  getLocalLine,
+  paintIcons,
+  paintCountry,
+  createPath,
+  createCanvas
+};
 
 async function paint(surface: string, tile: Tile, map: MapSize, hold: number): Promise<string | null> {
-  const painted = paintTile(surfaces.get(surface) ?? [], tile, map, painter, hold);
+  const ops = surfaces.get(surface) ?? [];
+  const painted = paintTile(ops, tile, map, painter, hold);
   if (!painted) return null;
+  if (ops.some(op => "country" in op)) thinEdges(painted, TILE_PIXELS);
   return URL.createObjectURL(await (painted.canvas as OffscreenCanvas).convertToBlob({ type: "image/png" }));
 }
 

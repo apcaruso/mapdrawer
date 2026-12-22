@@ -701,7 +701,7 @@ reflow. **Minimising element count is the single biggest rendering lever.**
   (`data-map-pictured`) and shown as a copy in `#mapHeld`, above the map. Take off the page what
   is no longer seen: an unseen CSS animation still has the browser make 60 frames a second.
 - **Deep in the map a unit is not a pixel.** The zoom goes on to a meter per pixel (`getDeepestZoom` in
-  `canvas.ts`), where a map unit is wider than the screen. Five rules keep it whole:
+  `canvas.ts`), where a map unit is wider than the screen. Six rules keep it whole:
   - *Things keep a size on screen.* Past zoom 20 icons, names, markers, emblems and line widths are held by
     `getHold(scale)` (`viewport.ts`): down to half their zoom-20 size, then constant. The stylesheet applies it from
     `--hold` on `#viewbox[data-held]`, written by `holdSizes` (`held-sizes.ts`); what has a size of the land (tiles,
@@ -720,6 +720,11 @@ reflow. **Minimising element count is the single biggest rendering lever.**
     adds what was too small before. All its bends stay within `BEND_REACH` of the path, and the path keeps clear of the
     burgs by the water (`leadAroundBurgs` in `coastline-generator.ts`): cities stay on land. A river goes from the
     width it is drawn with to `Rivers.getRealWidth`, narrower where it passes a burg.
+  - *The land between is made up by its tiles.* Woods, fields, villages, lanes and the shade of the hills are kept
+    nowhere: `tiles/countryside.ts` finds them for a tile from what the cells tell (`draw-countryside.ts`) and from
+    chance that hangs on the place alone (`place-noise.ts`). Neighbours and levels agree only as long as nothing
+    there depends on the tile that asks. Such a surface has a first level (`SurfaceParams.from`), is painted after the
+    map and shown in one go, and what can be seen through is thinned where tiles overlap (`thinEdges`).
 - **A pan changes the page as seldom as it can.** Each change under `#viewbox` has the browser
   draw much of that layer again, whatever its size. So the per-view layers
   (`renderers/viewport/`) reach further ahead of a pan, along its way, and go back to their
@@ -772,6 +777,8 @@ generation, load, transform and heightmap edit. Almost every leak is one of a fe
   must not know about scenes, and callers must not call per-feature cleanup. At a
   world-replacement point call `Layers.eraseAll()` (or `undraw()`) and let the registry run every
   teardown. Erase **before** the new map is adopted, or you erase what was just loaded.
+- **A layer that shows the data of others names them** (`follows` in `layers.ts`): it is drawn again whenever one of
+  them is, so an editor need not know about it. One added after maps were saved is on in those with `startsOn`.
 - **Guard self-perpetuating loops.** A `requestAnimationFrame` / `setTimeout` chain is idempotent
   (a running flag) with a single cancellation point; teardown resets the flag, cancels the handle
   and releases what the loop touched. Async work that can resolve after teardown checks an

@@ -84,6 +84,25 @@
       "mask": "url(#land)"
     }
   },
+  "countryside": {
+    "attrs": {
+      "opacity": 0.9,
+      "filter": null
+    },
+    "options": {
+      "woods": "#123f4a",
+      "fields": [
+        "#1f1747",
+        "#2a1b55",
+        "#191a4d",
+        "#33205c",
+        "#22134a"
+      ],
+      "lanes": "#7d4fd0",
+      "roofs": "#ff4fa0",
+      "shade": 0.8
+    }
+  },
   "cells": {
     "attrs": {
       "opacity": null,
@@ -1067,7 +1086,7 @@
     "options": {
       "size": 3,
       "fontSize": 5,
-      "icon": "\u2696\ufe0f"
+      "icon": "⚖️"
     }
   },
   "trade": {

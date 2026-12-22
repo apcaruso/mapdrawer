@@ -48,7 +48,7 @@ describe("a coast up close", () => {
   const box = { x0: 48, y0: 6, x1: 52, y1: 10 };
 
   it("is bent, and never further from its path than it may", () => {
-    const strays = followCoast(box, 256).map(getStray);
+    const strays = followCoast({ x0: 30, y0: 0, x1: 70, y1: 15 }, 64).map(getStray);
     expect(strays.length).toBeGreaterThan(200);
     expect(Math.max(...strays)).toBeGreaterThan(0.02);
     expect(Math.max(...strays)).toBeLessThanOrEqual(BEND_REACH + 0.01); // the points of the path are that far apart
