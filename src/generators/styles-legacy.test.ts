@@ -29,7 +29,7 @@ test("converts the frozen default preset without warnings", () => {
   const warn = vi.spyOn(console, "warn");
   const styles = presetFromLegacy(fixture as any);
   expect(warn).not.toHaveBeenCalled();
-  expect(styles.relief.options).toEqual({ set: "simple", size: 1, density: 0.4 });
+  expect(styles.relief.options).toEqual({ look: "shaded", shade: 0.8, set: "simple", size: 1, density: 0.4 });
   expect(styles.ocean.oceanLayers.options.outline).toBe("-6,-3,-1");
   expect(styles.ocean.options.patternOpacity).toBe(0.2);
   expect(styles.military.options).toEqual({ fontSize: 6, boxSize: 3 });

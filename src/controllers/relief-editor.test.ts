@@ -9,7 +9,8 @@ vi.mock("@/components/layers", () => ({ Layers: { show: vi.fn(), draw: vi.fn() }
 vi.mock("@/renderers/draw-relief-icons", () => ({
   redrawRelief: vi.fn(),
   getSceneReliefIcon: vi.fn(),
-  setReliefEditing: vi.fn()
+  setReliefEditing: vi.fn(),
+  showReliefIcons: vi.fn()
 }));
 vi.mock("@/components/dialog/dialog-helpers", async importOriginal => ({
   ...(await importOriginal<typeof import("@/components/dialog/dialog-helpers")>()),

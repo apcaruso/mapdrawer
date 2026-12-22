@@ -25,7 +25,7 @@ import { drawOcean, removeOcean } from "@/renderers/draw-ocean";
 import { drawPopulation } from "@/renderers/draw-population";
 import { drawPrecipitation, removePrecipitation } from "@/renderers/draw-precipitation";
 import { drawProvinces } from "@/renderers/draw-provinces";
-import { drawRelief, removeRelief } from "@/renderers/draw-relief-icons";
+import { drawRelief, removeRelief } from "@/renderers/draw-relief";
 import { drawReligions } from "@/renderers/draw-religions";
 import { drawRivers, removeRivers } from "@/renderers/draw-rivers";
 import { drawRoutes, removeRoutes } from "@/renderers/draw-routes";
@@ -50,7 +50,7 @@ interface LayerParams<Id extends string = string> {
   keepContent?: boolean; // keep the content in the DOM when the layer is turned off
   startsOn?: boolean; // on in the maps saved before the layer was there
   draw?: (layer: Layer) => void; // renderer function
-  follows?: string[]; // layers of the data it shows too: drawn again whenever one of them is, shown or not
+  follows?: string[]; // layers of the data it shows too: drawn again whenever one of them is, or is turned off
   erase?: (layer: Layer) => void; // custom teardown, defaults to erasing the content down to the declared children
 }
 
@@ -146,6 +146,7 @@ export class LayersRegistry<Id extends string = string> {
     if (!activeLayers.length) return;
 
     this.change(activeLayers, false);
+    this.draw(...activeLayers); // the ones that follow them
     this.emit();
   }
 
@@ -163,7 +164,7 @@ export class LayersRegistry<Id extends string = string> {
 
     this.change(hidden, false);
     this.change(drawn, true);
-    this.draw(...drawn);
+    this.draw(...drawn, ...hidden);
     this.emit();
   }
 
@@ -306,7 +307,7 @@ const mapLayers = [
     id: "countryside",
     parent: "viewbox",
     startsOn: true,
-    follows: ["landmass", "heightmap", "biomes", "population", "burgIcons"],
+    follows: ["landmass", "heightmap", "biomes", "population", "burgIcons", "relief"],
     draw: drawCountryside,
     erase: removeCountryside
   }),
@@ -318,8 +319,8 @@ const mapLayers = [
     parent: "viewbox",
     children: [{ id: "compassRose", tag: "use", attrs: { href: "#defs-compass-rose" } }]
   }),
-  new Layer({ id: "rivers", parent: "viewbox", draw: drawRivers, erase: removeRivers }),
   new Layer({ id: "relief", element: "terrain", parent: "viewbox", draw: drawRelief, erase: removeRelief }),
+  new Layer({ id: "rivers", parent: "viewbox", draw: drawRivers, erase: removeRivers }),
   new Layer({ id: "religions", element: "relig", parent: "viewbox", draw: drawReligions }),
   new Layer({ id: "cultures", element: "cults", parent: "viewbox", draw: drawCultures }),
   new Layer({

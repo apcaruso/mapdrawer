@@ -180,6 +180,7 @@ function migrateLegacyStyleObj(obj: unknown): void {
 
   if (legacy.relief)
     styles.relief.options = {
+      ...styles.relief.options,
       set: strOr(legacy.relief.set, null) ?? "simple",
       size: toNumber(legacy.relief.size, 1),
       density: toNumber(legacy.relief.density, 0.4)

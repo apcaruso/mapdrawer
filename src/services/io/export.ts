@@ -377,9 +377,7 @@ async function getMapURL(type: string, config: GetMapURLOptions = {}): Promise<s
     // add relief icons
     if (cloneEl.getElementById("terrain")) {
       const uniqueElements = new Set<string | null>();
-      const terrainNodes = cloneEl.getElementById("terrain")!.childNodes;
-      for (let i = 0; i < terrainNodes.length; i++) {
-        const node = terrainNodes[i] as Element;
+      for (const node of cloneEl.querySelectorAll("#terrain > use")) {
         const href = node.getAttribute("href") || node.getAttribute("xlink:href");
         uniqueElements.add(href);
         node.removeAttribute("data-i"); // rendering index is not needed outside of the app

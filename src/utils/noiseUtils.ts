@@ -14,6 +14,10 @@ export function seedOf(seed: number, a: number, b: number): number {
   return mix(mix(seed, a), b);
 }
 
+/** a seed for a text, such as the one of a map */
+export const seedOfText = (text: string): number =>
+  Array.from(text).reduce((seed, letter) => seedOf(seed, letter.charCodeAt(0), 0), 1);
+
 const ease = (t: number): number => t * t * (3 - 2 * t);
 
 /** a value from 0 to 1 that changes slowly from one unit to the next */

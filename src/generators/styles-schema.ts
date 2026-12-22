@@ -233,7 +233,13 @@ export const stylesSchema = z.strictObject({
   // density defines icon placement: changing it regenerates the icons, not just restyles them
   relief: z.strictObject({
     attrs: z.strictObject({ opacity, filter, mask }),
-    options: z.strictObject({ set: z.string(), size: z.number(), density: z.number() })
+    options: z.strictObject({
+      look: z.enum(["shaded", "icons"]).default("shaded"),
+      shade: z.number().min(0).max(1).default(0.8), // how strong the light and the shade are
+      set: z.string(),
+      size: z.number(),
+      density: z.number()
+    })
   }),
   religions: z.strictObject({ attrs: z.strictObject({ opacity, ...strokeAttrs, filter }) }),
   cultures: z.strictObject({ attrs: z.strictObject({ opacity, ...strokeAttrs, filter }) }),

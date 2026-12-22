@@ -9,7 +9,7 @@ import "./draw-ice";
 import "./draw-legend";
 import "./draw-markers";
 import "./draw-military";
-import "./draw-relief-icons";
+import "./draw-relief";
 import "./draw-rivers";
 import "./draw-routes";
 import "./draw-measurers";

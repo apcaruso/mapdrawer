@@ -65,7 +65,7 @@ const TEMPLATE = /* html */ `
     <option value="population">Population</option>
     <option value="prec">Precipitation</option>
     <option value="provs">Provinces</option>
-    <option value="terrain">Relief Icons</option>
+    <option value="terrain">Relief</option>
     <option value="relig">Religions</option>
     <option value="rivers">Rivers</option>
     <option value="routes">Routes</option>
@@ -596,7 +596,22 @@ const TEMPLATE = /* html */ `
       </tr>
     </tbody>
     <tbody id="styleRelief">
-      <tr data-tip="Select set of relief icons. Existing icons are restyled, not regenerated">
+      <tr data-tip="Shade the terrain itself, or draw icons of mountains, hills and trees on it">
+        <td>Shown by</td>
+        <td>
+          <select id="styleReliefLook">
+            <option value="shaded" selected>Shaded terrain</option>
+            <option value="icons">Icons</option>
+          </select>
+        </td>
+      </tr>
+      <tr data-relief="shaded" data-tip="Define how strong the light and the shade of the terrain are">
+        <td>Shade</td>
+        <td>
+          <slider-input id="styleReliefShade" min="0" max="1" step=".01"></slider-input>
+        </td>
+      </tr>
+      <tr data-relief="icons" data-tip="Select set of relief icons. Existing icons are restyled, not regenerated">
         <td>Style</td>
         <td>
           <select id="styleReliefSet">
@@ -607,13 +622,14 @@ const TEMPLATE = /* html */ `
           </select>
         </td>
       </tr>
-      <tr data-tip="Define the size of relief icons. Existing icons are resized, not regenerated">
+      <tr data-relief="icons" data-tip="Define the size of relief icons. Existing icons are resized, not regenerated">
         <td>Size</td>
         <td>
           <slider-input id="styleReliefSize" min=".2" max="4" step=".01"></slider-input>
         </td>
       </tr>
       <tr
+        data-relief="icons"
         data-tip="Define the density of relief icons. All relief icons will be regenerated. Highly affects performance!"
       >
         <td>Density</td>
@@ -621,7 +637,7 @@ const TEMPLATE = /* html */ `
           <slider-input id="styleReliefDensity" min=".3" max=".8" step=".01"></slider-input>
         </td>
       </tr>
-      <tr>
+      <tr data-relief="icons">
         <td colspan="2" style="opacity: 0.6">
           <i>Density change regenerates relief icons, discarding manual edits</i>
         </td>

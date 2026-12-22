@@ -3,6 +3,7 @@ import type { CityOp } from "./city-painter";
 import type { CountryOp } from "./countryside";
 import type { Frame } from "./local-path";
 import { type Box, intersects } from "./path-geometry";
+import type { ShadeOp } from "./shade-painter";
 import {
   type Canvas2D,
   type IconOp,
@@ -89,6 +90,10 @@ function createPainter(shapes: Record<string, Record<string, Box>>) {
       paintIcons: (_: Canvas2D, { icons }: IconOp, box: Box, density: number) => {
         log.push(`icons of ${icons} in ${box.x0} ${box.y0} ${box.x1} ${box.y1} at ${density}`);
         return icons in shapes;
+      },
+      paintShade: (_: Canvas2D, { relief }: ShadeOp, __: Box, { density }: { density: number }) => {
+        log.push(`${relief} at ${density}`);
+        return relief in shapes;
       },
       paintCountry: (_: Canvas2D, { country }: CountryOp, __: Box, { density }: Frame) => {
         log.push(`${country} at ${density}`);

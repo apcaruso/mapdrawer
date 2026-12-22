@@ -316,6 +316,10 @@ describe("follows", () => {
     draw.mockClear();
     Layers.draw("a");
     expect(draw).toHaveBeenCalledTimes(1);
+
+    Layers.show("a");
+    Layers.hide("a");
+    expect(draw).toHaveBeenCalledTimes(3); // with it, and without it
   });
 });
 

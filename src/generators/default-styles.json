@@ -406,6 +406,8 @@
       "mask": null
     },
     "options": {
+      "look": "shaded",
+      "shade": 0.8,
       "set": "simple",
       "size": 1,
       "density": 0.4

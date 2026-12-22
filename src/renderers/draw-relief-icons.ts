@@ -1,4 +1,5 @@
 import { Layers } from "@/components/layers";
+import { tip } from "@/components/tooltips";
 import { getHold, viewport } from "@/components/viewport";
 import type { ReliefIcon } from "@/generators/relief-generator";
 import { getReliefTiles, type ReliefTile } from "@/renderers/relief-tiles";
@@ -27,6 +28,16 @@ let inTiles = false; // the tile engine shows the icons
 let tiles = new Map<string, { image: SVGImageElement; url: string }>(); // by what the tile shows
 let stale = true; // the icons changed since the tiles were made
 
+/** the icons can be edited only where they show */
+export function showReliefIcons(): void {
+  if (styles.relief.options.look !== "icons") {
+    styles.relief.options.look = "icons";
+    tip("The relief is now shown by icons. Style > Relief brings the shaded terrain back", false, "info", 6000);
+    Layers.draw("relief");
+  }
+  Layers.show("relief");
+}
+
 /** individual icon elements while the relief editor works on them, images otherwise */
 export function setReliefEditing(editing: boolean): void {
   if (isEditing === editing) return;
@@ -35,13 +46,13 @@ export function setReliefEditing(editing: boolean): void {
   layer.render();
 }
 
-export const drawRelief = (): void => {
-  TIME && console.time("drawRelief");
+export const drawReliefIcons = (): void => {
+  TIME && console.time("drawReliefIcons");
   if (!pack.relief?.length) Relief.generate();
   scene.replace(pack.relief.map((data, i) => ({ id: String(i), data })));
   stale = true;
   layer.render();
-  TIME && console.timeEnd("drawRelief");
+  TIME && console.timeEnd("drawReliefIcons");
 };
 
 export const redrawRelief = (): void => {
@@ -67,7 +78,8 @@ export function findReliefIconAt(x: number, y: number): string | undefined {
   return found;
 }
 
-export function removeRelief(): void {
+export function removeReliefIcons(): void {
+  if (!scene.valid) return;
   scene.invalidate();
   hideTiles();
   document.querySelector("#terrain")?.replaceChildren();
@@ -76,7 +88,7 @@ export function removeRelief(): void {
 
 function reconcileRelief(context: ViewportRenderContext): void {
   const terrain = context.root.querySelector("#terrain");
-  if (!terrain) return;
+  if (!terrain || styles.relief.options.look !== "icons") return;
   const onScreen = context.root === document;
   if (onScreen && (isEditing || !scene.valid || !Layers.isOn("relief"))) {
     hideTiles();

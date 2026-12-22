@@ -1,7 +1,8 @@
 import type { Layer } from "@/components/layers";
 import { getCityPeople, getCitySize } from "@/generators/city-generator";
-import { seedOf } from "@/utils/noiseUtils";
+import { seedOfText } from "@/utils/noiseUtils";
 import { getMetersInMapUnit } from "@/utils/unitUtils";
+import { isReliefShaded } from "./draw-relief";
 import { type Countryside, WATER } from "./tiles/countryside";
 import { getLevel } from "./tiles/tile-grid";
 import { LOCAL_LEVEL } from "./tiles/tile-painter";
@@ -42,7 +43,8 @@ function showCountryside({ bounds, root }: ViewportRenderContext): void {
 }
 
 function describeCountryside(group: Element): SurfaceParams {
-  const { woods, fields, lanes, roofs, shade } = styles.countryside.options;
+  const { woods, fields, lanes, roofs } = styles.countryside.options;
+  const shade = isReliefShaded() ? 0 : styles.countryside.options.shade; // one light on the hills is enough
   const shapes: [string, Shape][] = [["country", readCountryside()]];
   return { group, shapes, ops: [{ country: "country", woods, fields, lanes, roofs, shade }], from: LOCAL_LEVEL };
 }
@@ -91,6 +93,6 @@ function readCountryside(): Countryside {
     towns: Float64Array.from(towns),
     spacing: Math.sqrt((width * height) / grid.points.length),
     meter,
-    seed: Array.from(String(options.map.seed)).reduce((seed, letter) => seedOf(seed, letter.charCodeAt(0), 0), 1)
+    seed: seedOfText(String(options.map.seed))
   };
 }

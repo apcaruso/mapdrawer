@@ -4,6 +4,7 @@ import type { CityOp } from "./city-painter";
 import type { CountryOp } from "./countryside";
 import type { Frame } from "./local-path";
 import { type Box, intersects, pad, shift } from "./path-geometry";
+import type { ShadeOp } from "./shade-painter";
 import { GUTTER, getDensity, getPaintedBox, getTileBox, type MapSize, TILE_SIZE, type Tile } from "./tile-grid";
 
 /** A shape, or the whole map without one, filled with a colour or cut out of what is painted so far */
@@ -67,7 +68,7 @@ export interface FilterOp {
   };
 }
 
-type DrawOp = FillOp | LineOp | ImageOp | IconOp | CountryOp | CityOp;
+type DrawOp = FillOp | LineOp | ImageOp | IconOp | ShadeOp | CountryOp | CityOp;
 type CastOp = ShadowOp | FilterOp; // paints all that is there over again
 export type PaintOp = DrawOp | MaskOp | CastOp;
 
@@ -98,7 +99,7 @@ export function shrink(ops: PaintOp[], hold: number, scale = 1): PaintOp[] {
       return { shadow: { blur: blur * hold, dx: dx * hold, dy: dy * hold } };
     }
     if ("filter" in op) return op.filter.blur ? { filter: { ...op.filter, blur: op.filter.blur * hold } } : op;
-    if ("country" in op || "city" in op || "image" in op) return op;
+    if ("country" in op || "city" in op || "image" in op || "relief" in op) return op;
     if ("icons" in op) return { ...op, hold };
     if ("fill" in op) return shrinkFill(op);
     return { ...op, width: op.width * hold, ...(op.dash && { dash: op.dash.map(length => length * hold) }) };
@@ -174,6 +175,7 @@ export interface Painter {
   getLocalLine: (shape: string, box: Box, frame: Frame, dash: number[]) => Path2D | null;
   getImage: (address: string) => ImageBitmap | undefined; // undefined: it could not be loaded
   paintIcons: (canvas: Canvas2D, op: IconOp, box: Box, density: number, frame?: Frame) => boolean; // false: none is there
+  paintShade: (canvas: Canvas2D, op: ShadeOp, box: Box, frame: Omit<Frame, "map">) => boolean;
   paintCountry: (canvas: Canvas2D, op: CountryOp, box: Box, frame: Frame) => boolean;
   paintCity: (canvas: Canvas2D, op: CityOp, box: Box, frame: Frame) => boolean;
   createPath: () => Path2D;
@@ -338,6 +340,13 @@ function paintColours({ canvas, size }: Board, matrix: number[]): void {
 /** false when the op leaves the board as it was */
 function paintOp(board: Board, op: DrawOp, painter: Painter): boolean {
   if ("stroke" in op) return paintLine(board, op, painter);
+  if ("relief" in op) {
+    const { canvas, box } = board;
+    canvas.setTransform(1, 0, 0, 1, 0, 0);
+    const isPainted = painter.paintShade(canvas, op, box, board);
+    aim(board);
+    return isPainted;
+  }
   if ("country" in op) return board.frame ? painter.paintCountry(board.canvas, op, board.box, board.frame) : false;
   if ("city" in op) return board.frame ? painter.paintCity(board.canvas, op, board.box, board.frame) : false;
   if ("image" in op) return paintImage(board, op, painter);

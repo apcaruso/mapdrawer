@@ -4,7 +4,7 @@ import { type CitySite, getCityPeople, getCityReach, type Shore } from "@/genera
 import { Coastline } from "@/generators/coastline-generator";
 import type { Feature } from "@/generators/features-generator";
 import type { Point } from "@/utils/convexUtils";
-import { seedOf } from "@/utils/noiseUtils";
+import { seedOf, seedOfText } from "@/utils/noiseUtils";
 import { getMetersInMapUnit } from "@/utils/unitUtils";
 import { getRiversIn, type RiverShape } from "./draw-rivers";
 import { getCurve, type Pen, traceArea, traceLine } from "./tiles/local-path";
@@ -121,7 +121,7 @@ export function createSiteReader(): (burg: Burg) => { site: CitySite; rivers: Ri
     if (shores[0]?.isWater) shores.unshift({ rings: [getRing(box, burg, meters)] });
 
     const site = {
-      seed: seedOf(burg.i, hash(burg.MFCG ?? String(options.map.seed)), 5),
+      seed: seedOf(burg.i, seedOfText(burg.MFCG ?? String(options.map.seed)), 5),
       people: Math.round(getCityPeople(burg)),
       hasPort: Boolean(burg.port),
       hasCitadel: Boolean(burg.citadel),
@@ -136,9 +136,6 @@ export function createSiteReader(): (burg: Burg) => { site: CitySite; rivers: Ri
     return { site, rivers };
   };
 }
-
-const hash = (text: string): number =>
-  Array.from(text).reduce((seed, letter) => seedOf(seed, letter.charCodeAt(0), 0), 1);
 
 const getRing = ({ x0, y0, x1, y1 }: Box, { x, y }: Burg, meters: number): Point[] => [
   [(x0 - x) * meters, (y0 - y) * meters],

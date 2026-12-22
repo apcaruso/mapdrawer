@@ -1,12 +1,11 @@
 import { drag, quadtree, range, select } from "d3";
 import { closeDialogs, destroyDialog } from "@/components/dialog/dialog-helpers";
-import { Layers } from "@/components/layers";
 import { clearMainTip, showMainTip, tip } from "@/components/tooltips";
 import { UndoHistory } from "@/components/undo-history";
 import { applyDefaultViewboxEvents } from "@/components/viewbox-events";
 import { RELIEF_ICONS, RELIEF_SETS } from "@/data/relief-icons";
 import { getReliefIconId, type ReliefIcon } from "@/generators/relief-generator";
-import { getSceneReliefIcon, redrawRelief, setReliefEditing } from "@/renderers/draw-relief-icons";
+import { getSceneReliefIcon, redrawRelief, setReliefEditing, showReliefIcons } from "@/renderers/draw-relief-icons";
 import { moveCircle, removeCircle } from "@/renderers/overlays/brush-circle";
 import type { ReliefSet } from "@/types/relief";
 import { capitalize, ensureEl, findAllInQuadtree, getPointer, rn } from "../utils";
@@ -56,7 +55,7 @@ function openIcon(id: string): void {
 function openWith(icon: ReliefIcon | null): void {
   if (customization) return;
   closeDialogs(".stable");
-  Layers.show("relief");
+  showReliefIcons();
   setReliefEditing(true); // the icons become elements the editor can pick and drag
 
   selectedIcon = icon;

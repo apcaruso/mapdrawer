@@ -13,6 +13,7 @@ import { getIconsBox, getIconsChange, isIconList, isSameIcons } from "./icon-lis
 import { createMapScreen, type MapScreen, type Placed } from "./map-screen";
 import { BEND_REACH, getPath, getPullsChange, isNaturalShape, isSameNatural } from "./natural-shape";
 import { type Box, getBox, getChangedBox, intersects, pad, shift, union } from "./path-geometry";
+import { getReliefChange, isReliefField } from "./relief-field";
 import type { Drawing } from "./symbol-drawing";
 import {
   getDensity,
@@ -247,8 +248,9 @@ function getShapeChange(before: Shape, after: Shape, isWhole: boolean): Box | nu
   if (isIconList(before)) return isIconList(after) ? getIconsChange(before, after) : undefined;
   if (isCountryside(before)) return isCountryside(after) ? getCountryChange(before, after) : undefined;
   if (isCity(before)) return isCity(after) ? union(getCityBox(before), getCityBox(after)) : undefined;
-  if (isIconList(after) || isCountryside(after) || isCity(after) || isNaturalShape(before) !== isNaturalShape(after))
-    return undefined;
+  if (isReliefField(before)) return isReliefField(after) ? getReliefChange(before, after) : undefined;
+  if (isIconList(after) || isCountryside(after) || isCity(after) || isReliefField(after)) return undefined;
+  if (isNaturalShape(before) !== isNaturalShape(after)) return undefined;
   const change = getChangedBox(getPath(before)!, getPath(after)!, isWhole);
   if (change === undefined || !isNaturalShape(before) || !isNaturalShape(after)) return change;
   return union(change && pad(change, BEND_REACH + FARTHEST), getPullsChange(before, after));
@@ -398,6 +400,7 @@ function flatten({ ops: list, opacity = 1, blend = "source-over", from = BASE_LE
   const still = { dx: 0, dy: 0, reach: cast, isDashed: false, from };
   const toFlat = (op: Exclude<PaintOp, { mask: unknown }>, part = ""): FlatOp => {
     const made: FlatOp = { ...still, key: `${prefix}${part}${JSON.stringify(op)}` };
+    if ("relief" in op) return { ...made, shape: op.relief };
     if ("country" in op) return { ...made, shape: op.country };
     if ("city" in op) return { ...made, shape: op.city };
     if ("icons" in op) return { ...made, shape: op.icons };
@@ -412,7 +415,7 @@ function flatten({ ops: list, opacity = 1, blend = "source-over", from = BASE_LE
 function getShapeBox(key: string): Box | null | undefined {
   const shape = shapes.get(key);
   if (!shape) return null;
-  if (isCountryside(shape.d)) return undefined;
+  if (isCountryside(shape.d) || isReliefField(shape.d)) return undefined;
   if (isCity(shape.d)) return getCityBox(shape.d);
   shape.bounds ??= { box: isIconList(shape.d) ? getIconsBox(shape.d) : getBox(getPath(shape.d)!) };
   return shape.bounds.box;
@@ -451,6 +454,7 @@ function dropUnusedShapes(): void {
     if ("shape" in op && op.shape !== undefined) used.add(op.shape);
     if ("clip" in op && op.clip !== undefined) used.add(op.clip);
     if ("icons" in op) used.add(op.icons);
+    if ("relief" in op) used.add(op.relief);
     if ("country" in op) used.add(op.country);
     if ("city" in op) used.add(op.city);
   };

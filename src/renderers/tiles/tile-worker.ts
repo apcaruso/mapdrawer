@@ -14,13 +14,15 @@ import {
   traceRiver
 } from "./natural-shape";
 import { type Box, getLineIn, getRings, getTrack, intersects, pad, type Ring, type Track } from "./path-geometry";
+import { isReliefField, type ReliefField } from "./relief-field";
+import { paintShade as layShade, type ShadeOp } from "./shade-painter";
 import type { Drawing } from "./symbol-drawing";
 import type { MapSize, Tile } from "./tile-grid";
 import { type Canvas2D, type IconOp, type Outline, paintSheets, type Sheet, TILE_PIXELS } from "./tile-painter";
 import { FARTHEST } from "./waterfront";
 
 /** what an op names: an outline as path data, one with more to it up close, icons at their places, or the land itself */
-export type Shape = string | NaturalShape | IconList | Countryside | City;
+export type Shape = string | NaturalShape | IconList | ReliefField | Countryside | City;
 
 export type TileMessage =
   | { type: "shapes"; shapes: [id: string, shape: Shape | null][] } // null: the shape is gone
@@ -160,6 +162,11 @@ function createPicture(pixels: Uint8ClampedArray<ArrayBuffer>, size: number): Of
   return picture;
 }
 
+function paintShade(canvas: Canvas2D, op: ShadeOp, box: Box, frame: Omit<Frame, "map">): boolean {
+  const field = shapes.get(op.relief)?.d;
+  return isReliefField(field) && layShade(canvas, field, op, box, frame, createPicture);
+}
+
 function paintCountry(canvas: Canvas2D, op: CountryOp, box: Box, frame: Frame): boolean {
   const country = shapes.get(op.country)?.d;
   return isCountryside(country) && paintCountryside(canvas, country, op, box, frame, { createPath, createPicture });
@@ -177,6 +184,7 @@ const painter = {
   getLocalLine,
   getImage: (address: string) => images.get(address),
   paintIcons,
+  paintShade,
   paintCountry,
   paintCity,
   createPath,

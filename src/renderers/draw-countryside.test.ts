@@ -4,8 +4,9 @@ import type { Layer } from "@/components/layers";
 import { setViewportSize, setViewportTransform } from "@/components/viewport";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
 
-const mocks = vi.hoisted(() => ({ shown: [] as SurfaceParams[], hidden: 0 }));
+const mocks = vi.hoisted(() => ({ shown: [] as SurfaceParams[], hidden: 0, isShaded: false }));
 vi.mock("@/components/layers", () => ({ Layers: {} }));
+vi.mock("./draw-relief", () => ({ isReliefShaded: () => mocks.isShaded }));
 vi.mock("@/renderers/draw-landmass", () => ({
   getLandShapes: () => [["feature:1", "M0,0H9V9Z"]],
   getLandCover: (fill: string) => [{ shape: "feature:1", fill }]
@@ -32,7 +33,7 @@ const readCountry = () => new Map(mocks.shown.at(-1)!.shapes).get("country") as 
 
 beforeEach(() => {
   document.body.innerHTML = /* html */ `<svg><g id="viewbox"><g id="countryside"></g></g></svg>`;
-  Object.assign(mocks, { shown: [], hidden: 0 });
+  Object.assign(mocks, { shown: [], hidden: 0, isShaded: false });
   setViewportSize(1000, 500);
   removeCountryside();
   zoom(1);
@@ -99,4 +100,13 @@ test("is painted on the land and deep in the map alone", () => {
   expect(ops.map(op => "country" in op)).toEqual([true]);
   expect(masked).toBeFalsy(); // the group has the mask
   expect(from).toBeGreaterThan(5);
+});
+
+test("leaves the shade of the hills to the relief where that shows it", () => {
+  zoom(100);
+  drawCountryside(layer);
+  mocks.isShaded = true;
+  drawCountryside(layer);
+  const shades = mocks.shown.map(({ ops }) => (ops[0] as { shade: number }).shade);
+  expect(shades).toEqual([styles.countryside.options.shade, 0]);
 });

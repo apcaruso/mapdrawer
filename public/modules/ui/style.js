@@ -265,6 +265,9 @@ function selectStyleElement() {
 
   if (styleElement === "terrain") {
     styleRelief.style.display = "block";
+    styleReliefLook.value = opts.look;
+    styleReliefShade.value = opts.shade;
+    showReliefRows();
     styleReliefSize.value = opts.size;
     styleReliefDensity.value = opts.density;
     styleReliefSet.value = opts.set;
@@ -1070,6 +1073,22 @@ styleHeightmapSimplification.addEventListener("input", e => {
 styleHeightmapCurve.addEventListener("change", e => {
   heightsOptions().curve = e.target.value;
   Layers.draw("heightmap");
+});
+
+function showReliefRows() {
+  for (const row of styleRelief.querySelectorAll("[data-relief]"))
+    row.style.display = row.dataset.relief === styles.relief.options.look ? "" : "none";
+}
+
+styleReliefLook.addEventListener("change", e => {
+  styles.relief.options.look = e.target.value;
+  showReliefRows();
+  Layers.draw("relief");
+});
+
+styleReliefShade.addEventListener("input", e => {
+  styles.relief.options.shade = +e.target.value;
+  Layers.draw("relief");
 });
 
 styleReliefSet.addEventListener("change", e => {
