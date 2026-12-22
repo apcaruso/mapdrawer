@@ -6,6 +6,7 @@ import type { GridGraph } from "../types/GridGraph";
 import type { JourneyPoint } from "../types/Journey";
 import type { PackedGraph } from "../types/PackedGraph";
 import { getPolesOfInaccessibility, isWater, rn, unique } from "../utils";
+import { turnSketch } from "./city-sketch";
 import type { River } from "./river-generator";
 import type { Point } from "./voronoi";
 
@@ -255,7 +256,10 @@ class Resampler {
 
       pack.cells.burg[cell] = burg.i;
       const [x, y] = this.getBurgCoordinates(burg, closestCell, cell, xp, yp);
-      return { ...burg, cell, x, y };
+      const { sketch } = burg;
+      if (!sketch) return { ...burg, cell, x, y };
+      const [[ex, ey], [sx, sy]] = [projection(burg.x + 1, burg.y), projection(burg.x, burg.y + 1)];
+      return { ...burg, cell, x, y, sketch: turnSketch(sketch, [ex - xp, ey - yp], [sx - xp, sy - yp]) };
     });
   }
 

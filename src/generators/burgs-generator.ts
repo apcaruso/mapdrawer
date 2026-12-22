@@ -5,6 +5,7 @@ import type { BurgGroup } from "@/types/burg-groups";
 import type { Emblem } from "@/types/emblems";
 import { safeParseJSON } from "@/utils/stringUtils";
 import { gauss, P, rn } from "../utils";
+import type { CitySketch } from "./city-sketch";
 import { type CultureType, DEFAULT_CULTURE_TYPE } from "./cultures-generator";
 import { NON_NAVIGABLE_LAKE_SUBTYPES } from "./features-generator";
 import type { Label } from "./labels-generator";
@@ -39,6 +40,7 @@ export interface Burg {
   group?: string;
   link?: string;
   MFCG?: string;
+  sketch?: CitySketch;
   production?: ProductionRecord[]; // per-burg production/trade records from the last production run
   product?: number; // gross product from the last production run
   treasury?: number; // accumulated cash balance

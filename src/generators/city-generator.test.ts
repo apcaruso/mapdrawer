@@ -1,6 +1,16 @@
+import { polygonContains } from "d3";
 import { describe, expect, it } from "vitest";
 import { getArea, getMiddle, type Point } from "@/utils/convexUtils";
-import { type CityPlan, type CitySite, getCityRadius, planCity } from "./city-generator";
+import {
+  type CityPlan,
+  type CitySite,
+  getCityRadius,
+  getCityReach,
+  getCitySize,
+  outlineCity,
+  planCity
+} from "./city-generator";
+import type { CitySketch } from "./city-sketch";
 
 const land: Point[] = [
   [-5000, -5000],
@@ -160,5 +170,110 @@ describe("planCity", () => {
     const houses = getHouses(planCity({ ...inland, shores: [{ rings: [island] }] }));
     expect(houses.length).toBeGreaterThan(50);
     expect(houses.flat().every(point => isIn(point, island))).toBe(true);
+  });
+});
+
+describe("a city drawn by hand", () => {
+  const radius = getCityRadius(inland.people);
+  const draw = (sketch: Partial<CitySketch>, site = inland): CitySite => ({ ...site, sketch: { radius, ...sketch } });
+  const getWard = ({ wards }: CityPlan, x: number, y: number) => wards.find(({ ring }) => isIn([x, y], ring));
+  const getKept = (plan: CityPlan, other: CityPlan) => {
+    const name = (house: Point[]) => house.map(point => point.map(value => value.toFixed(1))).join();
+    const houses = new Set(getHouses(other).map(name));
+    return getHouses(plan).filter(house => houses.has(name(house))).length / getHouses(plan).length;
+  };
+  const [left, right] = [-radius * 0.5, radius * 0.5];
+
+  it("stays as it was where nothing is drawn", () => {
+    expect(planCity(draw({}))).toEqual(planCity(inland));
+    expect(getKept(planCity(inland), planCity(draw({ wards: [{ kind: "park", x: right, y: left }] })))).toBeGreaterThan(
+      0.9
+    );
+    const people = Math.round(inland.people * 1.05);
+    expect(getKept(planCity(inland), planCity({ ...draw({}), people }))).toBeGreaterThan(0.6);
+  });
+
+  it("has the wards that are painted, in it or past its edge, and none where there is a field", () => {
+    const far = radius * 1.6;
+    const [x, y] = outlineCity(inland).find(left, 0).place;
+    const plan = planCity(
+      draw({
+        wards: [
+          { kind: "park", x: right, y: left },
+          { kind: "field", x, y },
+          { kind: "rich", x: -far, y: -far }
+        ]
+      })
+    );
+    expect(getWard(plan, right, left)?.kind).toBe("park");
+    expect(getWard(planCity(inland), x, y)).toBeDefined();
+    expect(getWard(plan, x, y)).toBeUndefined();
+    expect(getWard(plan, -far, -far)?.blocks.length).toBeGreaterThan(0);
+    expect(plan.reach).toBeGreaterThan(far * Math.SQRT2 - 1);
+  });
+
+  it("leads a main street along the line that is drawn", () => {
+    const line: Point[] = [
+      [left, left],
+      [right, left]
+    ];
+    const { streets } = planCity(draw({ streets: [line] }));
+    const points = streets.at(-1)!.points;
+    expect(points.length).toBeGreaterThan(3);
+    expect(points.slice(1, -1).every(([, y]) => Math.abs(y - left) < 1)).toBe(true); // the ends reach a crossing
+    expect(Math.abs(points[0][0] - points.at(-1)![0])).toBeGreaterThan(radius * 0.7);
+  });
+
+  it("raises the walls that are drawn, and is crowded on both sides of them", () => {
+    const ring: Point[] = [
+      [left, left],
+      [right, left],
+      [right, right],
+      [left, right]
+    ];
+    const plan = planCity(draw({ walls: [ring] }, { ...inland, hasCitadel: false }));
+    const wall = plan.walls.reduce((longest, line) => (line.length > longest.length ? line : longest));
+    expect(wall.every(([x, y]) => Math.max(Math.abs(x), Math.abs(y)) < radius * 0.5 + 60)).toBe(true);
+    expect(wall.every(([x, y]) => Math.max(Math.abs(x), Math.abs(y)) > radius * 0.5 - 60)).toBe(true);
+    const outside = getHouses(plan).filter(([place]) => !polygonContains(wall, place));
+    expect(outside.length).toBeGreaterThan(getHouses(plan).length * 0.5);
+    expect(planCity(draw({ walls: [ring] }, { ...inland, hasCitadel: false, hasWalls: false })).walls).toEqual([]);
+  });
+
+  it("makes room for the buildings that are placed: a church takes the place of its own temple", () => {
+    const plan = planCity(draw({ landmarks: [{ kind: "cathedral", x: left, y: right, turn: 0.5 }] }));
+    expect(plan.landmarks.map(({ kind }) => kind)).toEqual(["keep", "cathedral"]);
+    const yard = plan.landmarks[1].yard!;
+    expect(getHouses(plan).some(house => house.some(point => polygonContains(yard, point)))).toBe(false);
+    expect(plan.trees.some(tree => polygonContains(yard, tree))).toBe(false);
+  });
+
+  it("keeps its citadel in place, whatever is drawn after", () => {
+    const { place } = outlineCity(inland).wards.find(({ kind }) => kind === "citadel")!;
+    for (const y of [left, 0.3 * left, 0.3 * right, right]) {
+      const street: Point[] = [
+        [left, y],
+        [right, y]
+      ];
+      const { find } = outlineCity(draw({ citadel: place, streets: [street] }));
+      if (Math.hypot(...find(...place).place.map((value, i) => value - place[i])) < 1)
+        expect(find(...place).kind).toBe("citadel");
+    }
+  });
+
+  it("never stands on the water, whatever is painted there", () => {
+    const wards = [{ kind: "craft" as const, x: COAST + 200, y: 0 }];
+    expect(planCity(draw({ wards }, bySea)).wards).toEqual(planCity(draw({}, bySea)).wards);
+    expect(outlineCity(bySea).find(COAST + 200, 0).isShore).toBe(true);
+  });
+
+  it("reads the land as far as it is drawn, by leaps", () => {
+    const { people } = inland;
+    expect(getCityReach(people, { radius })).toBe(getCityReach(people));
+    expect(getCityReach(people * 1.05, { radius })).toBe(getCityReach(people));
+    const far = { radius, wards: [{ kind: "craft" as const, x: 3 * radius, y: 0 }] };
+    expect(getCityReach(people, far)).toBeGreaterThan(3 * radius);
+    expect(getCitySize(people, far)).toBe(3 * radius);
+    expect(getCitySize(people, { radius })).toBe(getCityRadius(people));
   });
 });

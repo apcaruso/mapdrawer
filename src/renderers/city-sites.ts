@@ -74,7 +74,7 @@ function getTracks(outlines: Outline[]): Track[] {
 
 /** the box around a burg that its city reads */
 export function getCityBox(burg: Burg): Box {
-  const reach = getCityReach(getCityPeople(burg)) / getMetersInMapUnit();
+  const reach = getCityReach(getCityPeople(burg), burg.sketch) / getMetersInMapUnit();
   return { x0: burg.x - reach, y0: burg.y - reach, x1: burg.x + reach, y1: burg.y + reach };
 }
 
@@ -130,7 +130,8 @@ export function createSiteReader(): (burg: Burg) => { site: CitySite; rivers: Ri
       hasTemple: Boolean(burg.temple),
       hasWalls: Boolean(burg.walls),
       roads: readRoads(burg, box, meters),
-      shores
+      shores,
+      sketch: burg.sketch
     };
     return { site, rivers };
   };

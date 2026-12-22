@@ -220,6 +220,19 @@ export const DRAWING_TOOLS: Tool[] = [
     },
     "burg"
   ),
+  {
+    id: "city",
+    name: "City",
+    group: "places",
+    icon: svgIcon('<path d="M3 21V10l5-4 5 4v11M13 13h8v8M3 21h18M8 21v-5M17 17h.01"/>'),
+    key: "KeyQ",
+    hint: "zoom in on a city to draw its quarters, streets, walls and buildings",
+    status: () => Controllers.CityTool.getStatus(),
+    activate: async end => {
+      if (!(await Controllers.CityTool.start())) end();
+    },
+    deactivate: () => Controllers.CityTool.stop()
+  },
   placesTool(
     {
       id: "route",

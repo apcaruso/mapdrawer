@@ -1,6 +1,7 @@
 import type { Layer } from "@/components/layers";
+import { viewport } from "@/components/viewport";
 import type { Burg } from "@/generators/burgs-generator";
-import { getCityPeople, getCityRadius } from "@/generators/city-generator";
+import { getCityPeople, getCityReach, getCitySize } from "@/generators/city-generator";
 import { getMetersInMapUnit } from "@/utils/unitUtils";
 import { createSiteReader, getCityBox } from "./city-sites";
 import { getLandCover, getLandShapes } from "./draw-landmass";
@@ -39,13 +40,37 @@ export function removeCities(): void {
   Tiles.hide(SURFACE);
 }
 
+/** the city of a burg as its plan is shown, once it is */
+export const getShownCity = (burgId: number): City | undefined => (layer ? read.get(burgId)?.city : undefined);
+
+/** the burg whose houses stand at a point of the map, once they are to be seen */
+export function findCityAt(x: number, y: number): number | undefined {
+  const level = getLevel(viewport.scale, window.devicePixelRatio || 1);
+  if (!layer || level < LOCAL_LEVEL) return undefined;
+  const getRadius = (burg: Burg) => getCitySize(getCityPeople(burg), burg.sketch) / getMetersInMapUnit();
+  return wanted.find(burg => isRead(burg) && Math.hypot(burg.x - x, burg.y - y) < getRadius(burg))?.i;
+}
+
+/** A city whose drawing has changed. The land around it is read again only when more of it is needed */
+export function redrawCity(burg: Burg): void {
+  const known = read.get(burg.i);
+  if (!layer || !known) return;
+  const reach = getCityReach(getCityPeople(burg), burg.sketch) / getMetersInMapUnit();
+  if (Math.abs(reach - known.city.reach) > 1e-6) read.delete(burg.i);
+  else {
+    const site = { ...known.city.site, sketch: burg.sketch, hasWalls: Boolean(burg.walls) };
+    read.set(burg.i, describeCity(burg, { site, rivers: known.rivers }));
+  }
+  if (!readCities(layer.getEl())) readOn();
+}
+
 const showPlans = (isShown: boolean): void => {
   document.getElementById("icons")?.toggleAttribute("data-planned", isShown); // their icons make room, see index.css
 };
 
 /** whether a city is large enough to be seen a level deeper than the view is */
 function isLarge(burg: Burg, level: number): boolean {
-  const radius = getCityRadius(getCityPeople(burg)) / getMetersInMapUnit();
+  const radius = getCitySize(getCityPeople(burg), burg.sketch) / getMetersInMapUnit();
   return getPlanShare(radius * getDensity(level + 1)) > 0;
 }
 

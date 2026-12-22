@@ -29,7 +29,8 @@ vi.mock("@/renderers/tiles/tiles", () => ({
 }));
 
 import "@/generators/styles";
-import { drawCities, removeCities } from "./draw-cities";
+import { getCityRadius, getCityReach } from "@/generators/city-generator";
+import { drawCities, findCityAt, getShownCity, redrawCity, removeCities } from "./draw-cities";
 import type { SurfaceParams } from "./tiles/tiles";
 
 const layer = { getEl: () => document.getElementById("cities") } as unknown as Layer;
@@ -84,4 +85,34 @@ test("reads them again after an edit, and lets the icons know who shows the city
   expect(document.getElementById("icons")!.hasAttribute("data-planned")).toBe(false);
   view(200, 90, 50);
   expect(mocks.read).toEqual([1, 1]);
+});
+
+test("draws a city anew once something is drawn in it, and reads its land again only when it needs more", () => {
+  drawCities(layer);
+  view(100, 50, 50);
+  const burg = pack.burgs[1];
+  const { key, reach } = getShownCity(1)!;
+  Object.assign(getShownCity(1)!, { reach: getCityReach(30000) / 5000 });
+  mocks.read = [];
+
+  burg.sketch = { radius: getCityRadius(30000), wards: [{ kind: "park", x: 90, y: 0 }] };
+  redrawCity(burg);
+  expect(mocks.read).toEqual([]);
+  expect(getShownCity(1)!.site.sketch).toBe(burg.sketch);
+  expect(getShownCity(1)!.key).not.toBe(key);
+  expect([...mocks.shown.at(-1)!.shapes][0][1]).toBe(getShownCity(1));
+
+  burg.sketch = { radius: getCityRadius(30000), wards: [{ kind: "park", x: 9000, y: 0 }] };
+  redrawCity(burg);
+  expect(mocks.read).toEqual([1]);
+  expect(reach).toBe(1);
+});
+
+test("finds the city at a point of the map, while its houses are to be seen", () => {
+  drawCities(layer);
+  view(100, 50, 50);
+  expect(findCityAt(50.1, 50)).toBe(1);
+  expect(findCityAt(50.9, 50)).toBeUndefined();
+  view(5, 50, 50);
+  expect(findCityAt(50.1, 50)).toBeUndefined();
 });

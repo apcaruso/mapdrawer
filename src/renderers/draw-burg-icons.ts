@@ -1,7 +1,7 @@
 import { Layers } from "@/components/layers";
 import { getHold, HELD_FROM } from "@/components/viewport";
 import type { Burg } from "@/generators/burgs-generator";
-import { getCityPeople, getCityRadius } from "@/generators/city-generator";
+import { getCityPeople, getCitySize } from "@/generators/city-generator";
 import { PLAN_FROM, PLAN_FULL } from "@/renderers/tiles/city-painter";
 import { Tiles } from "@/renderers/tiles/tiles";
 import { ViewportLayers, type ViewportRenderContext } from "@/renderers/viewport/viewport-renderer";
@@ -20,7 +20,7 @@ export const drawBurgIcons = (): void => {
 
 /** What an icon needs to know to make room for the plan of its city, see index.css: the wider the city, the sooner */
 function getRoom(burg: Burg): number {
-  const radius = getCityRadius(getCityPeople(burg)) / getMetersInMapUnit();
+  const radius = getCitySize(getCityPeople(burg), burg.sketch) / getMetersInMapUnit();
   return rn(1 / (HELD_FROM * radius * (1 / PLAN_FROM - 1 / PLAN_FULL)), 2);
 }
 

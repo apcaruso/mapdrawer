@@ -278,7 +278,7 @@ You can create your own namebases in the corresponding tool, and select them whe
 
 ### Is it possible to use the map generator to create a fantasy map based on an actual city map?
 
-The map maker works better for country-sized regions. It doesn't have city blocks, buildings or anything for city-sized mapping.
+The map maker works better for country-sized regions. Each burg does have a plan of its own that you can draw on, see [below](#can-i-draw-a-city-myself), but a whole map of a single city is not what it is made for.
 
 ### Is there a way to make culture sets with custom namebases?
 
@@ -823,6 +823,10 @@ Burg groups (capital, city, town, village, hamlet, fort, monastery and others) d
 ### Can I see a city map for my burg?
 
 Yes, on the map itself: zoom in on any burg and its icon turns into a city plan, down to single houses. Streets follow the roads, and the plan fits the coast and the rivers around it. The Burg Editor zooms to the city with the Locate button, lays it out in another way with the button next to it, and can link a map of your own
+
+### Can I draw a city myself?
+
+Yes, with the City tool (<kbd>Q</kbd>, or the pencil button in the Burg Editor). Zoom in on a city, or click on one to go there, then paint its quarters, drag along the way of a street, drag around what the walls hold, and place churches, castles, palaces, arenas and other buildings. The rest of the city is laid out around what you draw. Erase takes a mark away, Reset takes away all of them, and undo works on each step
 
 ### How do I save my own map style?
 

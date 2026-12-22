@@ -3,6 +3,7 @@
 import { refreshEditors } from "@/components/dialog/dialog-helpers";
 import { type LayerId, Layers } from "@/components/layers";
 import { tip } from "@/components/tooltips";
+import type { Burg } from "@/generators/burgs-generator";
 
 const CELL_KEYS = [
   "h",
@@ -34,13 +35,14 @@ const JSON_KEYS = [
   "cells.routes"
 ] as const;
 
-// one number per entity, kept like a cell array: a step that only renumbers them does not copy the collection
-const FIELD_KEYS = ["burgs.port"] as const;
+// one value per entity, kept like a cell array: a step that only changes them does not copy the collection
+const FIELD_KEYS = ["burgs.port", "burgs.walls", "burgs.sketch"] as const;
 
 type CellKey = (typeof CELL_KEYS)[number];
 type JsonKey = (typeof JSON_KEYS)[number];
 type FieldKey = (typeof FIELD_KEYS)[number];
 type ColumnKey = CellKey | FieldKey;
+type Value = number | string; // an object is kept as JSON
 export type HistoryDomain = `cells.${CellKey}` | JsonKey | FieldKey;
 
 export interface HistoryAction {
@@ -54,8 +56,8 @@ export interface HistoryAction {
 interface CellDiff {
   key: ColumnKey;
   indices: number[];
-  before: number[];
-  after: number[];
+  before: Value[];
+  after: Value[];
 }
 
 interface JsonDiff {
@@ -89,19 +91,28 @@ const columnKey = (domain: HistoryDomain): ColumnKey =>
 const cellArray = (key: CellKey) => pack.cells[key] as ArrayLike<number> & { [index: number]: number };
 
 interface Column {
-  copy: () => ArrayLike<number>;
-  at: (index: number) => number;
-  set: (index: number, value: number) => void;
+  copy: () => ArrayLike<Value>;
+  at: (index: number) => Value;
+  set: (index: number, value: Value) => void;
 }
 
 function getColumn(key: ColumnKey): Column | null {
   if (isFieldKey(key)) {
-    const burgs = pack.burgs as { i?: number; port?: number }[];
+    const burgs = pack.burgs as Partial<Burg>[];
+    const field = key.slice("burgs.".length) as "port" | "walls" | "sketch";
+    const read = (burg: Partial<Burg>): Value => {
+      const value = burg?.[field] ?? 0;
+      return typeof value === "object" ? JSON.stringify(value) : value;
+    };
     return {
-      copy: () => burgs.map(burg => burg?.port ?? 0),
-      at: index => burgs[index]?.port ?? 0,
+      copy: () => burgs.map(read),
+      at: index => read(burgs[index]),
       set: (index, value) => {
-        if (burgs[index]?.i) burgs[index].port = value;
+        const burg = burgs[index];
+        if (!burg?.i) return;
+        if (field !== "sketch") burg[field] = Number(value);
+        else if (value) burg.sketch = JSON.parse(String(value));
+        else delete burg.sketch;
       }
     };
   }
@@ -113,7 +124,7 @@ function getColumn(key: ColumnKey): Column | null {
     copy: () => (ArrayBuffer.isView(cells) ? (cells as unknown as Uint8Array).slice() : Array.from(cells)),
     at: index => cells[index],
     set: (index, value) => {
-      cells[index] = value;
+      cells[index] = Number(value);
     }
   };
 }
@@ -167,7 +178,7 @@ function record<T>({ label, domains, layers, after, merge }: HistoryAction, acti
     return result;
   }
   entry.bytes =
-    entry.cells.reduce((sum, diff) => sum + diff.indices.length * 24, 0) +
+    entry.cells.reduce((sum, { indices, before, after }) => sum + indices.length * 24 + getText(before, after), 0) +
     entry.json.reduce((sum, diff) => sum + (diff.before.length + diff.after.length) * 2, 0);
 
   past.push(entry);
@@ -176,6 +187,10 @@ function record<T>({ label, domains, layers, after, merge }: HistoryAction, acti
   emit();
   return result;
 }
+
+/** bytes of the text among some values */
+const getText = (...lists: Value[][]): number =>
+  lists.flat().reduce<number>((sum, value) => sum + (typeof value === "string" ? value.length * 2 : 0), 0);
 
 /** fold a step into the previous one with the same merge key: it keeps its start and takes the new end */
 function mergeInto(previous: Entry | undefined, entry: Entry): boolean {

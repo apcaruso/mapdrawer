@@ -1,10 +1,12 @@
 // The plan of a city: made from where it lies and what is known of it, the same each time for the same site.
 // Everything is in metres from the middle of the city, x to the right and y down
 
-import { Delaunay } from "d3";
+import { Delaunay, polygonContains } from "d3";
 import { cut, divide, getArea, getLongestSide, getMiddle, inset, type Point } from "@/utils/convexUtils";
-import { getNoise, mix, toShare } from "@/utils/noiseUtils";
+import { getNoise, mix, seedOf, toShare } from "@/utils/noiseUtils";
 import type { Burg } from "./burgs-generator";
+import { type DrawnLandmark, getChurch, getLandmark, type LandmarkKind } from "./city-landmarks";
+import { type CitySketch, type DrawnWardKind, getSketchReach } from "./city-sketch";
 
 export interface CitySite {
   seed: number;
@@ -17,6 +19,7 @@ export interface CitySite {
   hasWalls?: boolean;
   roads: Point[][]; // the ones that arrive, each from the middle outwards, the main ones first
   shores: Shore[]; // laid over the sea one by one; none for a city far from any water
+  sketch?: CitySketch;
 }
 
 /** outlines of land in the water, or of water on the land */
@@ -49,7 +52,7 @@ export interface CityPlan {
   bridges: { from: Point; to: Point; width: number }[];
   quays: Point[][]; // the ground between the city and its water, which it is laid under
   piers: Point[][];
-  landmarks: { kind: "temple" | "keep"; ring: Point[] }[];
+  landmarks: { kind: LandmarkKind | "temple" | "keep"; rings: Point[][]; yard?: Point[] }[]; // a yard hides what it lies on
   trees: Point[];
 }
 
@@ -73,13 +76,26 @@ export function getCityPeople({ population = 0 }: Burg): number {
   return population * scale * urbanization.rate;
 }
 
-/** and how far around its middle a plan needs to know the land */
-export function getCityReach(people: number): number {
-  const radius = Math.max(getCityRadius(people), LEAST_RADIUS);
-  return radius * 1.7 + 2 * getSpacing(radius);
+/** the radius a city is laid out by */
+export const getCityMeasure = (people: number, sketch?: CitySketch): number =>
+  Math.max(sketch?.radius ?? getCityRadius(people), LEAST_RADIUS);
+
+/** how large a city is to look at: by its people, or as far as it is drawn */
+export const getCitySize = (people: number, sketch?: CitySketch): number =>
+  Math.max(getCityRadius(people), sketch ? getSketchReach(sketch) : 0);
+
+/** How far around its middle a plan needs to know the land. It grows in leaps, so that a drawn city keeps its ground */
+export function getCityReach(people: number, sketch?: CitySketch): number {
+  const measure = getCityMeasure(people, sketch);
+  const least = getLeastReach(measure);
+  const needed = Math.max(getCityRadius(people) * 1.5, sketch ? getSketchReach(sketch) : 0) + 2 * getSpacing(measure);
+  const leap = 40 * getGrain(least);
+  return least + Math.max(Math.ceil((needed - least) / leap), 0) * leap;
 }
 
 const getSpacing = (radius: number): number => clamp(radius * 0.24, WARD_LEAST, WARD_MOST);
+const getLeastReach = (radius: number): number => radius * 1.7 + 2 * getSpacing(radius);
+const getGrain = (reach: number): number => Math.max(3, reach / 180); // metres the water is told apart by
 
 const clamp = (value: number, low: number, high: number): number => Math.min(Math.max(value, low), high);
 const getLength = (x: number, y: number): number => Math.sqrt(x * x + y * y); // far quicker than Math.hypot
@@ -119,7 +135,6 @@ const [DRY, SEA, RIVER] = [0, 1, 2];
 
 /** Where the water is, and how far from any place */
 class Waters {
-  private readonly step: number;
   private readonly size: number;
   private readonly kinds: Uint8Array;
   private readonly far: Float32Array; // below 0 in the water
@@ -127,9 +142,9 @@ class Waters {
 
   constructor(
     private readonly reach: number,
+    private readonly step: number,
     shores: Shore[]
   ) {
-    this.step = Math.max(3, reach / 180);
     this.size = Math.ceil((2 * reach) / this.step) + 1;
     this.kinds = new Uint8Array(this.size ** 2).fill(shores.length ? SEA : DRY);
     for (const { rings, isWater, isRiver } of shores) this.lay(rings, isRiver ? RIVER : isWater ? SEA : DRY);
@@ -221,7 +236,10 @@ class Waters {
   }
 }
 
+type Ways = Map<number, Map<number, number>>;
+
 interface Cell {
+  id: number; // tells its chances: the same while the cell stays where it is
   seed: Point;
   ring: Point[];
   corners: number[]; // the crossings its ring passes
@@ -229,32 +247,62 @@ interface Cell {
   isShore?: boolean; // once it is known
 }
 
+const close = (ring: Point[]): Point[] => [...ring, ring[0]];
 const getSideKey = (a: number, b: number): number => (a < b ? a * 65536 + b : b * 65536 + a);
 
 export const planCity = (site: CitySite): CityPlan => new CityPlanner(site).plan();
 
+/** a city without its houses, to draw on */
+export interface CityOutline {
+  wards: OutlinedWard[];
+  streets: CityPlan["streets"];
+  walls: Point[][];
+  find: (x: number, y: number) => OutlinedWard;
+  isWater: (x: number, y: number) => boolean;
+}
+
+export interface OutlinedWard {
+  ring: Point[];
+  place: Point; // in it
+  kind: WardKind | null; // none outside the city
+  isShore: boolean; // nothing can be built here
+}
+
+export const outlineCity = (site: CitySite): CityOutline => new CityPlanner(site).outline();
+
 class CityPlanner {
   private readonly radius: number;
   private readonly spacing: number;
+  private readonly leastReach: number;
   private readonly reach: number;
   private readonly waters: Waters;
   private readonly roads: Point[][];
   private readonly crossings: Point[] = []; // where streets meet
   private cells: Cell[] = [];
   private net!: Delaunay<Point>; // between their middles
-  private readonly order: number[] = []; // the cells the city stands on, the way it grew
+  private order: number[] = []; // the cells the city stands on, the way it grew
+  private readonly ranks = new Map<number, number>(); // from 0 to 1: how early it came to each
   private readonly inside = new Set<number>(); // and the ones within the walls
+  private readonly crowded = new Set<number>(); // the ones that were, before other walls were drawn
+  private readonly built = new Set<number>(); // the ones something stands on
   private readonly mainSides = new Set<number>(); // sides of cells a main street follows
   private readonly wallSides = new Set<number>();
   private readonly kinds = new Map<number, WardKind>();
+  private readonly drawnKinds = new Map<number, DrawnWardKind>(); // told by hand
+  private readonly sketch: Partial<CitySketch>;
+  private readonly walls: Point[][]; // drawn by hand
   private readonly result: CityPlan;
+  private chance = 0; // what the next numbers come from
   private drawn = 0;
 
   constructor(private readonly site: CitySite) {
-    this.radius = Math.max(getCityRadius(site.people), LEAST_RADIUS);
+    this.sketch = site.sketch ?? {};
+    this.walls = (site.hasWalls && this.sketch.walls) || [];
+    this.radius = getCityMeasure(site.people, site.sketch);
     this.spacing = getSpacing(this.radius);
-    this.reach = getCityReach(site.people);
-    this.waters = new Waters(this.reach, site.shores);
+    this.reach = getCityReach(site.people, site.sketch);
+    this.leastReach = getLeastReach(this.radius);
+    this.waters = new Waters(this.reach, getGrain(this.leastReach), site.shores);
     this.roads = site.roads.filter(road => road.length > 1);
     const empty = {
       quays: [],
@@ -271,21 +319,57 @@ class CityPlanner {
   }
 
   plan(): CityPlan {
-    this.cells = this.getCells();
-    this.grow();
-    this.fillGaps();
-    if (this.site.hasWalls) this.roundOff();
-    this.leadStreets();
-    if (this.site.hasWalls) this.raiseWalls();
-    this.assignKinds();
+    this.layOut();
     for (const index of this.order) this.buildWard(index);
     this.layQuays();
     if (this.site.hasPort) this.buildPiers();
-    this.result.reach = Math.max(...this.result.wards.flatMap(({ ring }) => ring.map(([x, y]) => Math.hypot(x, y))));
+    for (const landmark of this.sketch.landmarks ?? []) this.buildLandmark(landmark);
+    const points = [...this.result.wards.map(({ ring }) => ring), ...(this.sketch.streets ?? []), ...this.walls].flat();
+    const yards = (this.sketch.landmarks ?? []).map(({ x, y }) => Math.hypot(x, y) + 80);
+    this.result.reach = points.reduce((reach, [x, y]) => Math.max(reach, getLength(x, y)), Math.max(0, ...yards));
     return this.result;
   }
 
-  private random = (): number => toShare(mix(this.site.seed, ++this.drawn));
+  /** the land in cells, and what the city does with each */
+  outline(): CityOutline {
+    this.layOut();
+    const { cells, net, kinds, order } = this;
+    const urban = new Set(order);
+    const isWater = (x: number, y: number) => this.waters.getFar([x, y]) < 0;
+    const wards = cells.map(({ ring, seed }, index) => ({
+      ring,
+      place: seed,
+      kind: urban.has(index) ? kinds.get(index)! : null,
+      isShore: this.isShore(index)
+    }));
+    return {
+      wards,
+      streets: this.result.streets,
+      walls: this.result.walls,
+      find: (x, y) => wards[net.find(x, y)],
+      isWater
+    };
+  }
+
+  private layOut(): void {
+    this.cells = this.getCells();
+    this.grow();
+    this.fillGaps();
+    for (const [rank, index] of this.order.entries()) this.ranks.set(index, rank / this.order.length);
+    if (this.walls.length) this.enclose();
+    else if (this.site.hasWalls) this.roundOff();
+    this.takeDrawnWards();
+    this.leadStreets();
+    this.assignKinds();
+    if (this.inside.size) this.raiseWalls();
+  }
+
+  private random = (): number => toShare(mix(this.chance, ++this.drawn));
+
+  /** what follows hangs on this place alone: a change elsewhere leaves it as it is */
+  private startChance(id: number): void {
+    [this.chance, this.drawn] = [mix(this.site.seed, id), 0];
+  }
 
   private getRoadDistance(place: Point): number {
     let nearest = Infinity;
@@ -298,16 +382,18 @@ class CityPlanner {
    * their cells run along it
    */
   private getCells(): Cell[] {
-    const { spacing, reach } = this;
-    const seeds: Point[] = [];
+    const { spacing, reach, leastReach } = this;
+    let seeds: Point[] = [];
+    let ids: number[] = [];
     const fields = new Map<number, Point[]>(); // squares as wide as a ward, with the seeds in them
     const getField = (x: number, y: number) => Math.floor(x / spacing) * 4096 + Math.floor(y / spacing);
-    const sow = (seed: Point) => {
+    const sow = (seed: Point, id: number) => {
       const field = getField(...seed);
       seeds.push(seed);
+      ids.push(id);
       fields.set(field, [...(fields.get(field) ?? []), seed]);
     };
-    sow([0, 0]);
+    sow([0, 0], 0);
     // none in a river: the cells on its banks meet in the middle of it, and the city may go across
     const isFree = (point: Point, gap: number) =>
       !this.waters.isRiver(point) &&
@@ -315,32 +401,53 @@ class CityPlanner {
         const near = fields.get(getField(point[0] + dx * spacing, point[1] + dy * spacing)) ?? [];
         return near.every(seed => getDistance(seed, point) > gap);
       });
-    for (const road of this.roads) {
-      walk(road, spacing * 0.95, spacing * 0.8, ([x, y], [dx, dy]) => {
+    const sowAlong = (line: Point[], start: number) =>
+      walk(line, start, spacing * 0.8, ([x, y], [dx, dy]) => {
         const aside = spacing * 0.42;
         const pair: Point[] = [
           [x - dy * aside, y + dx * aside],
           [x + dy * aside, y - dx * aside]
         ];
-        if (Math.hypot(x, y) < reach && pair.every(point => isFree(point, spacing * 0.6))) pair.forEach(sow);
+        if (Math.hypot(x, y) > reach || !pair.every(point => isFree(point, spacing * 0.6))) return;
+        for (const point of pair) sow(point, seedOf(1, Math.round(point[0] / 4), Math.round(point[1] / 4)));
       });
-    }
-    const fixed = seeds.length;
-    const rows = Math.ceil(reach / (spacing * 0.87));
-    for (let row = -rows; row <= rows; row++) {
-      for (let column = -rows; column <= rows; column++) {
-        const [slipX, slipY] = [this.random() - 0.5, this.random() - 0.5];
-        const x = (column + (row % 2 ? 0.5 : 0) + slipX * 0.6) * spacing;
-        const y = (row * 0.87 + slipY * 0.6) * spacing;
-        if (Math.hypot(x, y) < reach && isFree([x, y], spacing * 0.62)) sow([x, y]);
+    const sowBetween = (from: number, to: number) => {
+      const rows = Math.ceil(to / (spacing * 0.87));
+      for (let row = -rows; row <= rows; row++) {
+        for (let column = -rows; column <= rows; column++) {
+          const id = seedOf(2, row, column);
+          this.startChance(id);
+          const [slipX, slipY] = [this.random() - 0.5, this.random() - 0.5];
+          const x = (column + (row % 2 ? 0.5 : 0) + slipX * 0.6) * spacing;
+          const y = (row * 0.87 + slipY * 0.6) * spacing;
+          const far = Math.hypot(x, y);
+          if (far >= from && far < to && isFree([x, y], spacing * 0.62)) sow([x, y], id);
+        }
       }
-    }
+    };
+    for (const road of this.roads) sowAlong(road, spacing * 0.95);
+    const fixed = seeds.length;
+    sowBetween(0, leastReach);
+    if (reach > leastReach) sowBetween(leastReach, reach);
 
     const edge = reach * 1.1;
     let voronoi = Delaunay.from(seeds).voronoi([-edge, -edge, edge, edge]);
     for (let i = fixed; i < seeds.length; i++) {
       const ring = voronoi.cellPolygon(i);
       if (ring) seeds[i] = between(seeds[i], getMiddle(ring.slice(1) as Point[]), 0.7);
+    }
+
+    const drawn = [...(this.sketch.streets ?? []), ...this.walls.map(close)];
+    if (drawn.length) {
+      // what is drawn takes the place of the seeds around it, and leaves the others where they are
+      const [known, knownIds] = [seeds, ids];
+      [seeds, ids] = [[], []];
+      fields.clear();
+      sow([0, 0], 0);
+      for (const line of drawn) sowAlong(line, spacing * 0.4);
+      const kept = known.flatMap((seed, i) => (i && isFree(seed, spacing * 0.6) ? [i] : []));
+      seeds.push(...kept.map(i => known[i]));
+      ids.push(...kept.map(i => knownIds[i]));
     }
     this.net = Delaunay.from(seeds);
     voronoi = this.net.voronoi([-edge, -edge, edge, edge]);
@@ -355,7 +462,7 @@ class CityPlanner {
     const cells = seeds.map((seed, index): Cell => {
       const ring = (voronoi.cellPolygon(index) ?? []).slice(1) as Point[];
       const corners = ring.map(getCrossing).filter((corner, i, all) => corner !== all[(i + 1) % all.length]);
-      return { seed, corners, ring: corners.map(corner => this.crossings[corner]), beside: [] };
+      return { id: ids[index], seed, corners, ring: corners.map(corner => this.crossings[corner]), beside: [] };
     });
     const sides = new Map<number, number>();
     for (const [index, { corners }] of cells.entries())
@@ -446,7 +553,7 @@ class CityPlanner {
 
   private layQuays(): void {
     const urban = new Set(this.order);
-    const beside = new Set(this.order.flatMap(index => this.cells[index].beside));
+    const beside = new Set([...this.built].flatMap(index => this.cells[index].beside));
     for (const index of beside) {
       if (index !== undefined && !urban.has(index) && this.isShore(index))
         this.result.quays.push(this.cells[index].ring);
@@ -470,20 +577,43 @@ class CityPlanner {
     }
   }
 
-  /** each road goes on as a main street to the middle, along the sides of the wards that lie nearest to it */
-  private leadStreets(): void {
-    const ways = new Map<number, Map<number, number>>(); // from a crossing to the next ones, with the metres between
-    for (const { corners } of this.cells) {
-      for (const [i, from] of corners.entries()) {
-        const to = corners[(i + 1) % corners.length];
-        const length = getDistance(this.crossings[from], this.crossings[to]);
-        for (const [a, b] of [
-          [from, to],
-          [to, from]
-        ])
-          ways.set(a, (ways.get(a) ?? new Map()).set(b, length));
-      }
+  /** all that lies within walls drawn by hand is city, and nothing else is within */
+  private enclose(): void {
+    const urban = new Set(this.order);
+    for (const index of this.inside) this.crowded.add(index);
+    this.inside.clear();
+    for (const [index, { seed }] of this.cells.entries()) {
+      if (this.isShore(index) || !this.walls.some(ring => polygonContains(ring, seed))) continue;
+      this.inside.add(index);
+      if (!urban.has(index)) this.order.push(index);
     }
+  }
+
+  /** a ward drawn by hand is the one its place is in */
+  private takeDrawnWards(): void {
+    const { drawnKinds, inside } = this;
+    for (const { x, y, kind } of this.sketch.wards ?? []) {
+      const index = this.net.find(x, y);
+      if (!this.isShore(index)) drawnKinds.set(index, kind);
+    }
+    if (!drawnKinds.size) return;
+    const isField = (index: number) => drawnKinds.get(index) === "field";
+    this.order = [...new Set([...this.order, ...drawnKinds.keys()])].filter(index => !isField(index));
+    if (this.walls.length || !inside.size) return;
+    // the walls the city raises leave out the fields at its edge
+    const edge = [...inside].filter(isField);
+    for (let index = edge.pop(); index !== undefined; index = edge.pop()) {
+      if (this.getShare(index, inside) === 1 || !inside.delete(index)) continue;
+      edge.push(...this.cells[index].beside.filter(other => inside.has(other) && isField(other)));
+    }
+  }
+
+  /**
+   * Each road goes on as a main street to the middle, along the sides of the wards that lie nearest to it.
+   * The streets drawn by hand go the same way from end to end
+   */
+  private leadStreets(): void {
+    const ways = this.getWays();
     const width = clamp(this.radius / 60, 7, 13);
     const urban = new Set(this.order);
 
@@ -497,14 +627,53 @@ class CityPlanner {
         else beyond.push(point);
       });
       if (!end) continue;
-      const path = this.findWay(ways, road, end);
-      if (path.length < 2) continue;
-      const points = path.map(crossing => this.crossings[crossing]);
-      this.result.streets.push({ points, width });
-      for (let i = 1; i < path.length; i++) this.mainSides.add(getSideKey(path[i - 1], path[i]));
-      this.bridge(points, width);
-      this.crossOut([points[points.length - 1], ...beyond], width);
+      const points = this.lead(this.findWay(ways, road, this.cells[0].corners, this.getNearest(ways, end)), width);
+      if (points) this.crossOut([points[points.length - 1], ...beyond], width);
     }
+    for (const line of this.sketch.streets ?? []) {
+      const stops: number[] = [];
+      walk([...line, line[line.length - 1]], 0, this.spacing * 2, point => stops.push(this.getNearest(ways, point)));
+      stops.push(this.getNearest(ways, line[line.length - 1]));
+      const path = stops.slice(0, 1);
+      for (let i = 1; i < stops.length; i++) path.push(...this.findWay(ways, line, [stops[i - 1]], stops[i]).slice(1));
+      this.lead(path, width);
+    }
+  }
+
+  /** from each crossing to the next ones, with the metres between */
+  private getWays(): Ways {
+    const ways: Ways = new Map();
+    for (const { corners } of this.cells) {
+      for (const [i, from] of corners.entries()) {
+        const to = corners[(i + 1) % corners.length];
+        const length = getDistance(this.crossings[from], this.crossings[to]);
+        for (const [a, b] of [
+          [from, to],
+          [to, from]
+        ])
+          ways.set(a, (ways.get(a) ?? new Map()).set(b, length));
+      }
+    }
+    return ways;
+  }
+
+  private getNearest(ways: Ways, place: Point): number {
+    let [nearest, least] = [-1, Infinity];
+    for (const crossing of ways.keys()) {
+      const far = getDistance(this.crossings[crossing], place);
+      if (far < least) [nearest, least] = [crossing, far];
+    }
+    return nearest;
+  }
+
+  /** a main street from crossing to crossing */
+  private lead(path: number[], width: number): Point[] | null {
+    if (path.length < 2) return null;
+    const points = path.map(crossing => this.crossings[crossing]);
+    this.result.streets.push({ points, width });
+    for (let i = 1; i < path.length; i++) this.mainSides.add(getSideKey(path[i - 1], path[i]));
+    this.bridge(points, width);
+    return points;
   }
 
   /** a road that meets a river right outside the city goes on as a street to the other bank */
@@ -518,14 +687,9 @@ class CityPlanner {
     this.bridge(points, width);
   }
 
-  /** the way from a corner of the middle ward to a place, the shorter the nearer to the road */
-  private findWay(ways: Map<number, Map<number, number>>, road: Point[], end: Point): number[] {
-    let [goal, least] = [-1, Infinity];
-    for (const crossing of ways.keys()) {
-      const far = getDistance(this.crossings[crossing], end);
-      if (far < least) [goal, least] = [crossing, far];
-    }
-    const costs = new Map<number, number>(this.cells[0].corners.map(corner => [corner, 0]));
+  /** the way from one of some crossings to another, the shorter the nearer to a line */
+  private findWay(ways: Ways, line: Point[], starts: number[], goal: number): number[] {
+    const costs = new Map<number, number>(starts.map(crossing => [crossing, 0]));
     const from = new Map<number, number>();
     const open = new Set(costs.keys());
     while (open.size) {
@@ -536,7 +700,7 @@ class CityPlanner {
       for (const [to, length] of ways.get(here) ?? []) {
         const middle = between(this.crossings[here], this.crossings[to], 0.5);
         const wet = this.waters.getFar(middle) < 0 ? 1.5 : 0;
-        const total = cost + length * (1 + Math.min(getDistanceToLine(middle, road) / 25, 6) + wet);
+        const total = cost + length * (1 + Math.min(getDistanceToLine(middle, line) / 25, 6) + wet);
         if (total >= (costs.get(to) ?? Infinity)) continue;
         costs.set(to, total);
         from.set(to, here);
@@ -633,8 +797,15 @@ class CityPlanner {
     const around = cells[0].beside.filter(
       index => this.order.includes(index) && waters.getFar(cells[index].seed) > spacing / 2
     );
-    if (site.hasTemple && around.length) kinds.set(largest(around), "temple");
-    if (site.hasCitadel && this.order.length > 6) {
+    const getPlace = (kept: Point | undefined, list: number[]) => {
+      const index = kept ? this.net.find(...kept) : 0;
+      return index && this.order.includes(index) ? index : largest(list);
+    };
+    const room = this.inside.size || this.order.length;
+    const isDrawn = (...some: LandmarkKind[]) => this.sketch.landmarks?.some(({ kind }) => some.includes(kind));
+    if (site.hasTemple && around.length && room > 3 && !isDrawn("church", "cathedral"))
+      kinds.set(getPlace(this.sketch.temple, around), "temple");
+    if (site.hasCitadel && room > 8 && !isDrawn("castle")) {
       const isEdge = (index: number) =>
         cells[index].beside.some(other => !(this.inside.size ? this.inside : new Set(this.order)).has(other));
       const candidates = (this.inside.size ? [...this.inside] : this.order).filter(
@@ -642,16 +813,16 @@ class CityPlanner {
       );
       const quiet = candidates.filter(index => !isMain(index));
       const list = quiet.length ? quiet : candidates;
-      if (list.length) kinds.set(largest(list), "citadel");
+      if (list.length) kinds.set(getPlace(this.sketch.citadel, list), "citadel");
     }
 
     const seaside = spacing * 0.75;
-    for (const [rank, index] of this.order.entries()) {
+    for (const index of this.order) {
       if (kinds.has(index)) continue;
-      const share = rank / this.order.length;
-      const lot = this.random();
+      const share = this.ranks.get(index) ?? 0.75;
+      const lot = toShare(mix(site.seed, cells[index].id));
       const far = waters.getFar(cells[index].seed);
-      if (this.inside.size && !this.inside.has(index)) kinds.set(index, "suburb");
+      if (this.inside.size && !this.inside.has(index) && !this.crowded.has(index)) kinds.set(index, "suburb");
       else if (site.hasPort && far < seaside && share < 0.8) kinds.set(index, "harbour");
       else if (share < 0.2) kinds.set(index, lot < 0.65 ? "rich" : "craft");
       else if (!this.inside.size && share > 0.7) kinds.set(index, "suburb");
@@ -661,11 +832,13 @@ class CityPlanner {
           lot < 0.1 ? "rich" : lot < 0.14 && !isMain(index) ? "park" : lot < 0.35 + share * 0.3 ? "poor" : "craft"
         );
     }
+    for (const [index, kind] of this.drawnKinds) if (kind !== "field") kinds.set(index, kind);
   }
 
   private buildWard(index: number): void {
-    const { corners, ring } = this.cells[index];
+    const { corners, ring, id } = this.cells[index];
     const kind = this.kinds.get(index)!;
+    this.startChance(id);
     const isInside = this.inside.has(index);
     const mainWidth = clamp(this.radius / 60, 7, 13);
     const ground = inset(ring, i => {
@@ -682,7 +855,10 @@ class CityPlanner {
     else if (kind === "temple") this.buildTemple(ward, ground);
     else if (kind === "citadel") this.buildCitadel(ward, ground);
     else if (kind !== "plaza") this.buildHouses(ward, ground, kind);
-    if (kind !== "suburb" || ward.blocks.length > 1) this.result.wards.push(ward);
+    const houses = ward.blocks.reduce((sum, block) => sum + block.houses.length, 0);
+    if (kind === "suburb" && houses < 2 && !this.drawnKinds.has(index)) return;
+    this.built.add(index);
+    this.result.wards.push(ward);
   }
 
   private isDry = (ring: Point[]): boolean => ring.every(point => this.waters.getFar(point) > 3);
@@ -735,25 +911,8 @@ class CityPlanner {
     const half = Math.min(room * 0.85, 45);
     const turn = (this.random() - 0.5) * 0.5;
     const [cos, sin] = [Math.cos(turn), Math.sin(turn)];
-    const [wide, arm] = [half * 0.24, half * 0.52];
-    const outline: Point[] = [
-      [-1, -wide / half],
-      [0.1, -wide / half],
-      [0.1, -arm / half],
-      [0.5, -arm / half],
-      [0.5, -wide / half],
-      [0.85, -wide / half],
-      [1, -wide / half / 2],
-      [1, wide / half / 2],
-      [0.85, wide / half],
-      [0.5, wide / half],
-      [0.5, arm / half],
-      [0.1, arm / half],
-      [0.1, wide / half],
-      [-1, wide / half]
-    ];
-    const ring = outline.map(([u, v]): Point => [x + (u * cos - v * sin) * half, y + (u * sin + v * cos) * half]);
-    this.result.landmarks.push({ kind: "temple", ring });
+    const ring = getChurch(half).map(([u, v]): Point => [x + u * cos - v * sin, y + u * sin + v * cos]);
+    this.result.landmarks.push({ kind: "temple", rings: [ring] });
     ward.blocks.push({ ring: ground, houses: [] });
     for (const point of ground) if (this.random() < 0.8) this.result.trees.push(between([x, y], point, 0.86));
   }
@@ -776,15 +935,32 @@ class CityPlanner {
       const angle = turn + (i * Math.PI) / 2;
       return [x + Math.cos(angle) * half * Math.SQRT2, y + Math.sin(angle) * half * Math.SQRT2];
     });
-    this.result.landmarks.push({ kind: "keep", ring: keep });
+    this.result.landmarks.push({ kind: "keep", rings: [keep] });
     const houses = divide(court, 420, 5, this.random)
       .map(part => getHouse(part, court, 11))
       .filter((house): house is Point[] => house?.every(point => getDistance(point, [x, y]) > half * 1.7) ?? false);
     ward.blocks.push({ ring: court, houses: houses.filter(() => this.random() < 0.7) });
   }
 
+  /** a building drawn by hand stands where it is told to: houses and trees make room */
+  private buildLandmark(landmark: DrawnLandmark): void {
+    const { rings, yard, walls, towers } = getLandmark(landmark);
+    const { result } = this;
+    const far = Math.max(...yard.map(point => getDistance(point, [landmark.x, landmark.y])));
+    const isAway = ([x, y]: Point, gap: number) => getLength(x - landmark.x, y - landmark.y) > far + gap;
+    const isClear = (house: Point[]) =>
+      isAway(house[0], 80) ||
+      !(house.some(point => polygonContains(yard, point)) || yard.some(point => polygonContains(house, point)));
+    for (const { blocks } of result.wards) for (const block of blocks) block.houses = block.houses.filter(isClear);
+    result.trees = result.trees.filter(tree => isAway(tree, 0) || !polygonContains(yard, tree));
+    result.landmarks.push({ kind: landmark.kind, rings, yard });
+    result.walls.push(...walls);
+    result.towers.push(...towers);
+  }
+
   /** piers where the water is nearest to the middle, straight out */
   private buildPiers(): void {
+    this.startChance(3);
     const { waters, radius, spacing } = this;
     const built = this.order.map(index => this.cells[index].seed);
     const places = waters
@@ -805,7 +981,7 @@ class CityPlanner {
       // the water has to grow deeper all the way: across a river it grows shallow again
       for (let far = 8; far <= longest; far += 4) {
         if (waters.getFar(at(far)) > -far * 0.55 + 3) break;
-        if (lines.some(line => getDistanceToSide(at(far), ...line) < BERTH)) break;
+        if (isBridge(at(far)) || lines.some(line => getDistanceToSide(at(far), ...line) < BERTH)) break;
         length = far;
       }
       if (length < 16) continue;

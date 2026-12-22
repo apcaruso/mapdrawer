@@ -735,6 +735,11 @@ reflow. **Minimising element count is the single biggest rendering lever.**
     makes the plan when a tile first shows it (`tiles/city-painter.ts`) and draws of it what is large enough to be
     seen. Nothing of it is saved: the same site gives the same city, and an edit nearby lays it out again. The icon
     fades as the plan comes in, by the size of the city (`--room` in `draw-burg-icons.ts`).
+  - *What is drawn by hand is part of the site.* The City tool (`city-tool.ts`) writes marks to `burg.sketch`
+    (`city-sketch.ts`), never houses, and the planner lays the rest out around them. An edit must leave alone what is
+    far from it: so the chances of a ward hang on its place (`Cell.id`), not on its turn, drawn lines are sown after
+    the land is in cells, and what a city is measured by is kept from the first mark on. The tool finds the wards with
+    `outlineCity`, the same plan without houses, and shows its draft in `#debug` until the tiles have caught up.
 - **A pan changes the page as seldom as it can.** Each change under `#viewbox` has the browser
   draw much of that layer again, whatever its size. So the per-view layers
   (`renderers/viewport/`) reach further ahead of a pan, along its way, and go back to their

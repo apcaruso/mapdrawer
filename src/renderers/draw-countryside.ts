@@ -1,4 +1,5 @@
 import type { Layer } from "@/components/layers";
+import { getCityPeople, getCitySize } from "@/generators/city-generator";
 import { seedOf } from "@/utils/noiseUtils";
 import { getMetersInMapUnit } from "@/utils/unitUtils";
 import { getLandCover, getLandShapes } from "./draw-landmass";
@@ -13,7 +14,6 @@ const SURFACE = "countryside";
 const TREES = ["acacia", "palm", "deciduous", "conifer"];
 const DENSEST = 150; // icons a biome covered with woods has, see its iconsDensity
 const TREE_LINE = 65; // height from which woods grow thin
-const PEOPLE = 120; // of a burg on a hectare
 
 const view = ViewportLayers.register({ id: SURFACE, render: showCountryside });
 let due: Layer | null = null; // to be drawn once the view is close enough: the cells are not read for nothing
@@ -88,12 +88,10 @@ function readCountryside(): Countryside {
   }
 
   const meter = 1 / getMetersInMapUnit();
-  const { population } = options.map.units;
   const towns: number[] = [];
   for (const burg of burgs) {
     if (!burg.i || burg.removed) continue;
-    const people = (burg.population ?? 0) * population.scale * population.urbanization.rate;
-    towns.push(burg.x, burg.y, Math.sqrt(((people / PEOPLE) * 10000) / Math.PI) * meter);
+    towns.push(burg.x, burg.y, getCitySize(getCityPeople(burg), burg.sketch) * meter);
   }
   return {
     cells: Float64Array.from(list),

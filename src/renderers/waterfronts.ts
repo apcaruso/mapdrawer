@@ -10,7 +10,7 @@ const HARBOR = 0.4; // of the radius of a city from its middle to its harbour
 const QUAY = 0.3; // and to its river
 
 const getPort = (burg: Burg, share: number): Port => {
-  const radius = getCityRadius(getCityPeople(burg)) / getMetersInMapUnit();
+  const radius = (burg.sketch?.radius ?? getCityRadius(getCityPeople(burg))) / getMetersInMapUnit();
   return { x: burg.x, y: burg.y, gap: radius * share, radius };
 };
 

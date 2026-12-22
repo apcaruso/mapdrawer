@@ -2,20 +2,18 @@ import { type Selection, select } from "d3";
 import { closeDialogs, confirmationDialog, destroyDialog } from "@/components/dialog/dialog-helpers";
 import { Layers } from "@/components/layers";
 import { Notes } from "@/components/notes";
+import { ToolManager } from "@/components/tools/tool-manager";
 import { clearMainTip, tip } from "@/components/tooltips";
 import { applyDefaultViewboxEvents } from "@/components/viewbox-events";
-import { viewport } from "@/components/viewport";
 import { Controllers } from "@/controllers";
 import { removeEmblem } from "@/renderers/draw-emblems";
 import { EmblemRenderer } from "@/renderers/emblems/renderer";
 import { getHeight, openURL, speak } from "@/utils";
 import { MAX_ZOOM, PAN_ZOOM_IDENTITY, type PanZoom, panBy, zoomAt } from "@/utils/panZoomUtils";
 import type { Burg } from "../generators/burgs-generator";
-import { getCityPeople, getCityRadius } from "../generators/city-generator";
 import type { Market } from "../generators/markets-generator";
 import { convertTemperature, ensureEl, escapeHtml, getPointer, getTemperatureLikeness, rand, rn } from "../utils";
 import type { PromptOptions } from "../utils/commonUtils";
-import { getMetersInMapUnit } from "../utils/unitUtils";
 
 declare const prompt: (text: string, options: PromptOptions, callback: (value: string | number) => void) => void;
 
@@ -24,7 +22,6 @@ let selectedId: number | null = null;
 let previewTransform: PanZoom = { ...PAN_ZOOM_IDENTITY };
 let previewCommittedK = 1;
 let previewSettleTimer = 0;
-const CITY_VIEW = 0.35; // of the view a city takes on each side of its middle once located
 
 function open(id: number | string): void {
   if (customization) return;
@@ -222,7 +219,8 @@ function renderDialog(): void {
         <button id="burgEditEmblem" data-tip="Edit emblem" class="icon-shield-alt"></button>
         <button id="burgSetPreviewLink" data-tip="Link a burg map of your own" class="icon-map-o"></button>
         <button id="burgLocate" data-tip="Zoom in on the city, down to its streets" class="icon-target"></button>
-        <button id="burgReplan" data-tip="Lay the city out in another way" class="icon-arrows-cw"></button>
+        <button id="burgDraw" data-tip="Draw the quarters, streets, walls and buildings of the city" class="icon-pencil"></button>
+        <button id="burgReplan" data-tip="Lay the city out in another way, around what is drawn" class="icon-arrows-cw"></button>
         <button
           id="burgProductionOverview"
           data-tip="Show production overview for this burg"
@@ -274,6 +272,7 @@ function renderDialog(): void {
   ensureEl("burgSetPreviewLink").addEventListener("click", setCustomPreview);
   ensureEl("burgEditEmblem").addEventListener("click", openEmblemEdit);
   ensureEl("burgLocate").addEventListener("click", zoomIntoBurg);
+  ensureEl("burgDraw").addEventListener("click", drawCity);
   ensureEl("burgReplan").addEventListener("click", replanBurg);
   ensureEl("burgEditLabel").addEventListener("click", editBurgLabel);
   ensureEl("burgRelocate").addEventListener("click", toggleRelocateBurg);
@@ -690,11 +689,11 @@ function openEmblemEdit(): void {
   void Controllers.EmblemsEditor.open("burg", `burgCOA${id}`, burg);
 }
 
-function zoomIntoBurg(): void {
-  const id = getSelectedId();
-  const burg = pack.burgs[id];
-  const radius = getCityRadius(getCityPeople(burg)) / getMetersInMapUnit();
-  zoomTo(burg.x, burg.y, Math.max((CITY_VIEW * Math.min(viewport.width, viewport.height)) / radius, 8), 2000);
+const zoomIntoBurg = () => Controllers.CityTool.goTo(getSelectedId());
+
+async function drawCity(): Promise<void> {
+  await ToolManager.activate("city");
+  zoomIntoBurg();
 }
 
 function replanBurg(): void {

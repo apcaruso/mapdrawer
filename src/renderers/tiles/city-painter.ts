@@ -1,6 +1,6 @@
 // Cities on the tiles: each level draws what has grown large enough to be seen, from a patch of roofs to single houses.
 // The plans are made here, in the worker, when a tile first shows a city
-import { type CityPlan, type CitySite, getCityRadius, planCity, type Ward } from "@/generators/city-generator";
+import { type CityPlan, type CitySite, getCitySize, planCity, type Ward } from "@/generators/city-generator";
 import { getMiddle, type Point } from "@/utils/convexUtils";
 import { mix } from "@/utils/noiseUtils";
 import type { Frame } from "./local-path";
@@ -135,6 +135,10 @@ class CityPainter {
         0.6
       );
     else this.paintBlocks();
+    const yards = this.plan.landmarks.flatMap(({ yard }) =>
+      yard && intersects(getBoxOf(yard), this.box) ? [yard] : []
+    );
+    if (yards.length) this.fill(this.trace(yards), op.yards);
     if (scale > 0.2) this.paintTrees();
     this.paintLandmarks();
     this.paintWalls();
@@ -221,7 +225,9 @@ class CityPainter {
   private paintLandmarks(): void {
     const { op, scale, plan } = this;
     if (scale < 0.05) return;
-    const rings = plan.landmarks.map(({ ring }) => ring).filter(ring => intersects(getBoxOf(ring), this.box));
+    const rings = plan.landmarks
+      .flatMap(landmark => landmark.rings)
+      .filter(ring => intersects(getBoxOf(ring), this.box));
     if (!rings.length) return;
     if (scale > 0.5) this.fill(this.trace(rings, 3), "#000", 0.25);
     const path = this.trace(rings);
@@ -303,7 +309,7 @@ class CityPainter {
   }
 }
 
-const getPlanRadius = ({ people }: CitySite): number => getCityRadius(people);
+const getPlanRadius = ({ people, sketch }: CitySite): number => getCitySize(people, sketch);
 
 /** a number that hangs on where something stands alone: all tiles tell the same */
 const getChance = ([[x, y]]: Point[]): number => mix(Math.round(x * 8), Math.round(y * 8)) >>> 0;

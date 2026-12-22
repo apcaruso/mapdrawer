@@ -2,6 +2,7 @@
 import { drag, pointer, select } from "d3";
 import { Controllers } from "@/controllers";
 import type { LabelType } from "@/generators/labels-generator";
+import { findCityAt } from "@/renderers/draw-cities";
 import { dragLegendBox } from "@/renderers/draw-legend";
 import { findReliefIconAt } from "@/renderers/draw-relief-icons";
 import { findTarget } from "@/renderers/tiles/line-finder";
@@ -89,5 +90,7 @@ function onClick(event: MouseEvent): void {
 
   const [x, y] = pointer(event, document.getElementById("viewbox"));
   const iconId = findReliefIconAt(x, y);
-  if (iconId !== undefined) Controllers.ReliefEditor.openIcon(iconId);
+  if (iconId !== undefined) return void Controllers.ReliefEditor.openIcon(iconId);
+  const burgId = findCityAt(x, y);
+  if (burgId) Controllers.BurgEditor.open(burgId);
 }

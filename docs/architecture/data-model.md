@@ -171,6 +171,12 @@ Burgs (settlements) data is stored as an array of objects with strict element or
 - `shanty`: `number` - `1` if burg has a shanty town, `0` if not. Shown on the city plan
 - `temple`: `number` - `1` if burg has a temple, `0` if not. Shown on the city plan
 - `walls`: `number` - `1` if burg has walls, `0` if not. Shown on the city plan
+- `sketch`: `object` - what is drawn of the city by hand, in meters from the burg, `x` to the right and `y` down. `undefined` if nothing is. See `city-sketch.ts`:
+  - `radius`: `number`, `temple` and `citadel`: `[number, number]` - what the city was when it was first drawn, kept so that later edits do not move its wards
+  - `wards`: `object[]` - `{kind, x, y}`, the ward at this place is a `rich`, `craft`, `poor`, `harbour`, `suburb`, `park` or `plaza` one, or a `field` the city leaves empty
+  - `streets`: `[number, number][][]` - lines main streets are led along
+  - `walls`: `[number, number][][]` - rings, not closed, in place of the walls the city raises by itself. Shown only if `walls` is `1`
+  - `landmarks`: `object[]` - `{kind, x, y, turn}`, buildings of the kinds in `city-landmarks.ts`; `turn` is in radians, clockwise from east
 - `lock`: `boolean` - `true` if burg is locked (not affected by regeneration)
 - `removed`: `boolean` - `true` if burg is removed
 - `note`: `string` - optional. The user's note (legend) about the burg, as html. Removed with it

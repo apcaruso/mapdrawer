@@ -26,7 +26,7 @@
 | 7.1 — Correzioni dalla prova d'uso | ✅ | Disegnare le nazioni e cambiare vista. Vedi sotto |
 | 8 — Generatori come assistenti | ❌ scartato | Decisione dell'utente: è uno strumento per disegnare, la generazione non serve |
 | 9 — Rifinitura | in corso | Priorità: workflow fluido e nessun bug invalidante. Vedi sotto |
-| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 fatta: motore a tasselli, con mare, terre, altimetria, costa, confini, rilievo, fiumi e strade, e zoom fluido, che durante il gesto scala la mappa già disegnata senza ricalcolare i livelli della pagina; lo spostamento prepara in anticipo ciò che sta per entrare nella vista. Fase 3 fatta: zoom continuo fino a un metro per pixel, con icone, nomi e tratti fermi sullo schermo. Fase 4 fatta: costa, laghi e fiumi che si fanno più fini da vicino, e tra una città e l'altra boschi, campi, villaggi e rilievo ombreggiato. Fase 5 fatta: ogni città ha la sua pianta sulla mappa, fino alle singole case, al posto del riquadro di Watabou. Resta la Fase 6: ridisegnare le città a mano. Vedi sotto |
+| 10 — Zoom continuo fino alle città | fatto | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 fatta: motore a tasselli, con mare, terre, altimetria, costa, confini, rilievo, fiumi e strade, e zoom fluido, che durante il gesto scala la mappa già disegnata senza ricalcolare i livelli della pagina; lo spostamento prepara in anticipo ciò che sta per entrare nella vista. Fase 3 fatta: zoom continuo fino a un metro per pixel, con icone, nomi e tratti fermi sullo schermo. Fase 4 fatta: costa, laghi e fiumi che si fanno più fini da vicino, e tra una città e l'altra boschi, campi, villaggi e rilievo ombreggiato. Fase 5 fatta: ogni città ha la sua pianta sulla mappa, fino alle singole case, al posto del riquadro di Watabou. Fase 6 fatta: quartieri, vie, mura ed edifici notevoli si disegnano a mano, e il resto della città si dispone attorno. Vedi sotto |
 
 Lingua dell'interfaccia: **inglese**. Moduli nascosti: economia (beni, mercati, produzione, commercio), militare, journeys.
 
@@ -1888,11 +1888,60 @@ E i porti stavano spesso a chilometri dall'acqua, perché una cella è molto pi�
   `routes-generator`, `draw-burg-icons`.
 
 **Limiti noti.**
-- **Le città non si possono ancora ridisegnare a mano**: è la Fase 6. Un clic sulle case non apre la scheda.
+- (Risolto nella Fase 6: le città non si potevano ridisegnare a mano, e un clic sulle case non apriva la scheda.)
 - **Le strade** fuori dalle città hanno ancora uno spessore da mappa.
 - **Circa un porto su dieci** ha un breve tratto di strada che passa sopra l'insenatura avvicinata alla città.
 - **Nei file esportati** (SVG, PNG) le piante non ci sono, nemmeno in quelli presi da vicino.
 - **Nessuna misura con una GPU.**
+
+### Cosa fa lo Step 10, Fase 6: città disegnabili
+
+**Il problema.** Le città comparivano da sole, ma non si potevano cambiare: solo rimescolare.
+
+**Rimedio.**
+- **Strumento City** (`city-tool.ts`, tasto Q, gruppo Luoghi). Si avvicina la vista a una città, o si clicca su una per
+  andarci, e si disegna direttamente sulla pianta:
+
+  | Modo | Cosa fa |
+  | --- | --- |
+  | Quarters | Dipinge i quartieri sotto il puntatore: case ricche, artigiani, case povere, magazzini, periferia, parco, piazza, terreno libero. Oltre le ultime case, ingrandisce la città |
+  | Streets | Trascinando, traccia una via principale. Attraversa i fiumi con un ponte e le mura con una porta |
+  | Walls | Trascinando attorno a una zona, la cinta di mura. Un anello che ne tocca un altro lo sostituisce |
+  | Buildings | Chiesa, cattedrale, monastero, castello, palazzo, municipio, arena, torre, mulino. Un clic li posa, trascinando si girano o si spostano |
+  | Erase | Toglie ciò che si è disegnato, o le mura che la città ha da sola |
+- **Il resto si riempie da solo** (`city-sketch.ts`, `city-generator.ts`). Nella mappa si salvano solo i segni fatti a
+  mano (`burg.sketch`), in metri dal centro della città. Case, vicoli e cortili escono dal generatore, che si dispone
+  attorno ai segni.
+- **Ciò che è lontano dal segno resta fermo.** Ogni quartiere ha un caso suo, legato al posto e non all'ordine in cui
+  viene costruito. Dal primo segno restano fermi anche la grandezza dei quartieri, la chiesa e la cittadella.
+- **Annulla e ripeti** registrano solo i segni e le mura di una città, non l'elenco delle città: un passo pesa pochi kB
+  invece di qualche MB, e la storia arriva ai suoi 100 passi.
+- **Il disegno segue la città** quando la si sposta, quando si ruota o specchia la mappa e nelle sottomappe.
+- **Un clic sulle case** con Select apre la scheda della città, e la scheda ha un pulsante per disegnarla.
+- **I villaggi più piccoli** hanno ora le case che dovrebbero: prima chiesa, piazza e cittadella ne prendevano il posto.
+
+**Misure** (50k celle, 1.292 città, senza GPU).
+
+| | |
+| --- | --- |
+| Da quando si lascia il puntatore a quando la città è ridipinta: 11.000 / 26.000 / 87.000 abitanti | 0,3 / 0,3 / 0,6 s |
+| Blocchi della pagina oltre 50 ms durante una modifica | 0 |
+| Generare una città, con e senza segni | come nella Fase 5 |
+| Case che restano identiche, in una città di 12.000 abitanti, dopo aver dipinto un quartiere / posato un edificio / tracciato una via di 450 m | 98 / 98 / 63% |
+
+**Verifiche.**
+- Una città ridisegnata resta tale dopo aver scavato un lago lì accanto, dopo salvataggio e ricarica, e dopo Annulla e
+  Ripeti.
+- A zoom 4.800 un edificio finisce dove punta il mouse.
+- Test nuovi: `city-tool`, `city-landmarks`; ampliati `city-generator`, `draw-cities`, `undo-history`, `resample`.
+
+**Limiti noti.**
+- **Le città mai toccate hanno cambiato disposizione** rispetto alla Fase 5, una volta sola: serviva per tenere fermo
+  ciò che non si tocca.
+- **Le vie disegnate finiscono a un incrocio**, fino a mezzo quartiere più in là di dove si è lasciato il puntatore.
+- **Specchiando o ruotando la mappa**, i segni girano con lei, mentre le case che si riempiono da sole si dispongono in
+  altro modo.
+- **Una sola casa** non si può disegnare: si disegnano quartieri ed edifici notevoli.
 
 ### Misure dopo lo Step 1
 

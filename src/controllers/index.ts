@@ -10,6 +10,7 @@ export const Controllers = createRegistry({
   BurgsOverview: () => import("@/controllers/burgs-overview").then(m => m.BurgsOverview),
   CellInfo: () => import("@/controllers/cell-info").then(m => m.CellInfo),
   ChartsOverview: () => import("@/controllers/charts-overview").then(m => m.ChartsOverview),
+  CityTool: () => import("@/controllers/city-tool").then(m => m.CityTool),
   CoastlineEditor: () => import("@/controllers/coastline-editor").then(m => m.CoastlineEditor),
   ColorPicker: () => import("@/controllers/color-picker").then(m => m.ColorPicker),
   ComparePrices: () => import("@/controllers/compare-prices").then(m => m.ComparePrices),

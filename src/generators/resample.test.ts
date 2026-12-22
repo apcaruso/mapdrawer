@@ -52,6 +52,31 @@ describe("restoreRoutes", () => {
   });
 });
 
+describe("restoreBurgs", () => {
+  it("turns what is drawn of a city along with the map, in the same metres", () => {
+    options.map.graph = { width: 100, height: 100, points: 100 };
+    const cells = { p: [[50, 50]], h: [30], burg: [0], haven: [0], r: [0], v: [[]], b: [0] };
+    Object.assign(globalThis, { Pack: { findCell: () => 0 }, pack: { cells, burgs: [] } });
+    const sketch = {
+      radius: 300,
+      wards: [{ kind: "park", x: 100, y: 0 }],
+      landmarks: [{ kind: "church", x: 0, y: 50, turn: 0 }]
+    };
+    const burgs = [0, { i: 1, x: 20, y: 30, population: 5, sketch }];
+    const quarter = (x: number, y: number) => [100 - 2 * y, 2 * x]; // clockwise and twice as large
+    (Resampler as any).restoreBurgs({ pack: { burgs } }, quarter, 1);
+    const { wards, landmarks, radius } = pack.burgs[1].sketch!;
+    expect(radius).toBe(300);
+    expect([wards![0].x, wards![0].y]).toEqual([0, 100].map(value => expect.closeTo(value)));
+    expect(landmarks![0]).toEqual({
+      kind: "church",
+      x: expect.closeTo(-50),
+      y: expect.closeTo(0),
+      turn: expect.closeTo(Math.PI / 2)
+    });
+  });
+});
+
 describe("restoreJourneys", () => {
   let Resample: any;
   let Journeys: any;

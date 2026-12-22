@@ -183,6 +183,20 @@ describe("UndoHistory", () => {
     expect(pack.burgs[1].port).toBe(3);
   });
 
+  it("keeps what is drawn of a city and its walls apart from the rest of the burg", () => {
+    type Drawn = { i: number; name: string; walls?: number; sketch?: object };
+    const burgs = [0, { i: 1, name: "Old" }] as unknown as Drawn[];
+    pack.burgs = burgs as unknown as typeof pack.burgs;
+    UndoHistory.record({ label: "Draw walls", domains: ["burgs.sketch", "burgs.walls"], layers: [] }, () => {
+      Object.assign(burgs[1], { walls: 1, sketch: { radius: 90 } });
+    });
+    burgs[1].name = "New";
+    UndoHistory.undo();
+    expect(burgs[1]).toEqual({ i: 1, name: "New", walls: 0 });
+    UndoHistory.redo();
+    expect(burgs[1]).toEqual({ i: 1, name: "New", walls: 1, sketch: { radius: 90 } });
+  });
+
   it("starts over when a new map is generated or loaded", () => {
     paint();
     window.dispatchEvent(new Event("map:generated"));
