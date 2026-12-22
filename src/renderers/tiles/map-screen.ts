@@ -1,4 +1,4 @@
-// The canvas under the map: pictures of parts of it, moved and scaled with the view by the graphics gl. Nothing of
+// The canvas under the map: pictures of parts of it, moved and scaled with the view by the graphics card. Nothing of
 // the page is laid out or drawn again as the view moves
 import { GUTTER } from "./tile-grid";
 import { TILE_PIXELS } from "./tile-painter";
@@ -41,9 +41,9 @@ void main() {
 
 const SPARE = 32; // textures kept for the next pictures
 
-/** On the graphics gl. Null where there is no way to it */
+/** On the graphics card. Null where there is no way to it */
 function createCardScreen(canvas: HTMLCanvasElement): MapScreen<WebGLTexture> | null {
-  const gl = canvas.getContext("webgl2", { antialias: false, depth: false, powerPreference: "high-performance" });
+  const gl = canvas.getContext("webgl2", { antialias: false, depth: false });
   if (!gl) return null;
   const program = gl.createProgram();
   for (const [type, source] of [

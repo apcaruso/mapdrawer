@@ -14,6 +14,7 @@ import { rn } from "@/utils/numberUtils";
 import {
   applyZoomBehavior,
   copyMap,
+  easeWheel,
   landZoom,
   markMapMoving,
   setMapZoom,
@@ -223,6 +224,37 @@ describe("smooth zoom", () => {
     setMapZoom(40);
     wheel(-500);
     expect(viewport.scale).toBeCloseTo(160);
+  });
+
+  it("gives a turn of the wheel bit by bit, all of it and no more, and leaves a pinch as it comes", () => {
+    const turn = (init: WheelEventInit) => {
+      const [preventDefault, stopImmediatePropagation] = [vi.fn(), vi.fn()];
+      const event = { isTrusted: true, clientX: 500, clientY: 300, deltaMode: 0, ...init };
+      easeWheel({ ...event, preventDefault, stopImmediatePropagation } as unknown as WheelEvent);
+      return stopImmediatePropagation.mock.calls.length > 0; // kept from d3
+    };
+    vi.spyOn(performance, "now").mockReturnValue(0);
+    const runAt = (time: number) => {
+      const due = [...frames.values()];
+      frames.clear();
+      for (const callback of due) callback(time);
+    };
+    expect(turn({ deltaY: -500 })).toBe(true);
+    const scales = [viewport.scale];
+    for (let time = 16; time < 800; time += 16) {
+      runAt(time);
+      scales.push(viewport.scale);
+    }
+    expect(scales[0]).toBe(1);
+    expect(scales[2]).toBeGreaterThan(1.05);
+    expect(scales[2]).toBeLessThan(1.6);
+    expect(scales.every((scale, index) => !index || scale >= scales[index - 1])).toBe(true);
+    expect(viewport.scale).toBeCloseTo(2);
+
+    expect(turn({ deltaY: -50, ctrlKey: true })).toBe(false);
+    options.app.performance.zoom = "sharp";
+    expect(turn({ deltaY: -50 })).toBe(false);
+    vi.mocked(performance.now).mockRestore();
   });
 
   it("scales the map on screen while the zoom is in flight, and draws it on landing", () => {

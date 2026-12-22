@@ -148,8 +148,13 @@ iframe {
 }
 
 /* what else is not part of the map is held still as a copy above it, and hidden in the map scaled under it */
-[data-map-pictured] #map > :not(defs, #mapPan, #vignette) {
+[data-map-pictured] :is(#scaleBar, #legend) {
   visibility: hidden;
+}
+
+/* text laid out once: any other is laid out again, all of it, each time the map is drawn at another scale */
+#viewbox text {
+  text-rendering: geometricPrecision;
 }
 
 #mapHeld {

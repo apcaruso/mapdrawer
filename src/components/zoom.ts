@@ -27,6 +27,35 @@ interface View {
 export function applyZoomBehavior(): void {
   const map = select<SVGSVGElement, unknown>("#map").call(zoomBehavior.on("zoom", onZoom).on("end", handleZoomEnd));
   keepPointerUnits(map.node());
+  map.node()?.addEventListener("wheel", easeWheel, { capture: true, passive: false });
+}
+
+const EASE_MS = 60; // the time in which a turn of the wheel goes two thirds of its way
+let turn: { left: number; at: { clientX: number; clientY: number }; time: number } | null = null; // still to go
+
+/** A turn of the wheel comes as one jump: d3 is given it bit by bit, a frame at a time. A pinch follows the fingers */
+export function easeWheel(event: WheelEvent): void {
+  if (!event.isTrusted) return; // a bit of ours
+  if (event.ctrlKey) turn = null;
+  if (event.ctrlKey || options.app.performance.zoom !== "smooth") return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  const { clientX, clientY, deltaY, deltaMode } = event;
+  const isIdle = !turn;
+  const left = (turn?.left ?? 0) + deltaY * (deltaMode === 1 ? 25 : deltaMode ? 500 : 1);
+  turn = { left, at: { clientX, clientY }, time: turn?.time ?? performance.now() - 16 };
+  if (isIdle) requestAnimationFrame(turnBit);
+}
+
+function turnBit(time: number): void {
+  if (!turn) return;
+  const { left, at } = turn;
+  const isLast = Math.abs(left) < 1;
+  const deltaY = isLast ? left : left * (1 - Math.exp(-Math.max(time - turn.time, 1) / EASE_MS));
+  Object.assign(turn, { left: left - deltaY, time });
+  if (isLast) turn = null;
+  else requestAnimationFrame(turnBit);
+  findEl("map")?.dispatchEvent(new WheelEvent("wheel", { ...at, deltaY, cancelable: true }));
 }
 
 /** Doublings of the scale for a turn of the wheel: d3's own, and twice as many deep down, where the way is long */
@@ -43,6 +72,7 @@ let pendingPositionChange = false;
 let isViewChanged = false;
 let pictured: View | null = null; // the view the map on screen is drawn for, while a zoom in flight scales it
 let sharpenFrameId = 0;
+let scaleBarTimer = 0;
 const drawnViews = new WeakMap<Element, View>(); // none for a map just loaded
 const moving = new WeakMap<Element, Animation>(); // the still animations that mark elements as moving
 
@@ -104,7 +134,8 @@ function drawView(didScaleChange: boolean): void {
   holdSizes(true);
 
   sharpen();
-  Layers.draw("scaleBar");
+  clearTimeout(scaleBarTimer);
+  scaleBarTimer = window.setTimeout(() => Layers.draw("scaleBar"), 0); // it measures itself: once the map is laid out
   if (options.map.labels.resizeOnZoom) applyLabelsZoomSize();
 }
 
