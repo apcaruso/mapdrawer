@@ -3,6 +3,7 @@ import { drawBiomes } from "@/renderers/draw-biomes";
 import { drawBorders } from "@/renderers/draw-borders";
 import { drawBurgIcons } from "@/renderers/draw-burg-icons";
 import { drawCells } from "@/renderers/draw-cells";
+import { drawCities, removeCities } from "@/renderers/draw-cities";
 import { drawCoastline } from "@/renderers/draw-coastline";
 import { drawCoordinates } from "@/renderers/draw-coordinates";
 import { drawCountryside, removeCountryside } from "@/renderers/draw-countryside";
@@ -342,6 +343,14 @@ const mapLayers = [
     children: ["roads", "trails", "searoutes"].map(id => ({ id, tag: "g" })),
     draw: drawRoutes,
     erase: removeRoutes
+  }),
+  new Layer({
+    id: "cities",
+    parent: "viewbox",
+    startsOn: true,
+    follows: ["landmass", "lakes", "rivers", "routes", "burgIcons", "population"],
+    draw: drawCities,
+    erase: removeCities
   }),
   new Layer({ id: "temperature", parent: "viewbox", draw: drawTemperature }),
   new Layer({

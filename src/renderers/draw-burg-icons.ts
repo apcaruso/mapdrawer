@@ -1,10 +1,14 @@
 import { Layers } from "@/components/layers";
-import { getHold } from "@/components/viewport";
+import { getHold, HELD_FROM } from "@/components/viewport";
 import type { Burg } from "@/generators/burgs-generator";
+import { getCityPeople, getCityRadius } from "@/generators/city-generator";
+import { PLAN_FROM, PLAN_FULL } from "@/renderers/tiles/city-painter";
 import { Tiles } from "@/renderers/tiles/tiles";
 import { ViewportLayers, type ViewportRenderContext } from "@/renderers/viewport/viewport-renderer";
 import { syncChildren } from "@/utils/nodeUtils";
+import { rn } from "@/utils/numberUtils";
 import { escapeHtml } from "@/utils/stringUtils";
+import { getMetersInMapUnit } from "@/utils/unitUtils";
 
 const layer = ViewportLayers.register({ id: "burgIcons", render: reconcileBurgIcons });
 
@@ -13,6 +17,12 @@ export const drawBurgIcons = (): void => {
   layer.render();
   TIME && console.timeEnd("drawBurgIcons");
 };
+
+/** What an icon needs to know to make room for the plan of its city, see index.css: the wider the city, the sooner */
+function getRoom(burg: Burg): number {
+  const radius = getCityRadius(getCityPeople(burg)) / getMetersInMapUnit();
+  return rn(1 / (HELD_FROM * radius * (1 / PLAN_FROM - 1 / PLAN_FULL)), 2);
+}
 
 type Attrs = [name: string, value: string][];
 
@@ -67,7 +77,8 @@ function reconcileBurgIcons({ root, bounds }: ViewportRenderContext): void {
       const padding = 2 * hold * (Math.abs(groupStyle?.options.size ?? 1) + (groupStyle?.attrs["stroke-width"] ?? 0));
       const { x0, y0, x1, y1 } = bounds;
       const icons: Attrs[] = [];
-      for (const { i, x: burgX, y: burgY, port } of burgsByGroup.get(name) || []) {
+      for (const burg of burgsByGroup.get(name) || []) {
+        const { i, x: burgX, y: burgY, port } = burg;
         if (isAnchor && !port) continue;
         const x = burgX + dx;
         const y = burgY + dy;
@@ -79,7 +90,8 @@ function reconcileBurgIcons({ root, bounds }: ViewportRenderContext): void {
           ["href", icon],
           ["x", String(x)],
           ["y", String(y)],
-          ["transform-origin", `${burgX} ${burgY}`] // see holdSizes
+          ["transform-origin", `${burgX} ${burgY}`], // see holdSizes
+          ["style", `--room: ${getRoom(burg)}`]
         ]);
       }
       drawn.push({ attrs, icons });

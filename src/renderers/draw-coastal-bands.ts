@@ -1,6 +1,6 @@
 import type { Styles } from "@/generators/styles-schema";
 import { createEl, ensureEl } from "@/utils/nodeUtils";
-import { getFeatureShape } from "./draw-landmass";
+import { getFeatureShapes } from "./draw-landmass";
 import type { FillOp, LineOp, PaintOp } from "./tiles/tile-painter";
 import type { Shape } from "./tiles/tile-worker";
 import { type SurfaceParams, Tiles } from "./tiles/tiles";
@@ -113,7 +113,7 @@ interface Coast {
 
 function readCoast(): Coast {
   const land = pack.features.filter(feature => feature?.land);
-  const shapes = land.map(getFeatureShape);
+  const shapes = getFeatureShapes(land);
   const followed = shapes.filter((_, index) => land[index].subtype !== "lake_island").map(([shape]) => shape);
   return { shapes, followed };
 }

@@ -9,6 +9,7 @@ import type { Point } from "@/generators/voronoi";
 import { redrawRiver as redrawRiverShape, setEditedRiver } from "@/renderers/draw-rivers";
 import { speak } from "@/utils";
 import { ensureEl, findEl, getPointer, getSegmentId, rand, rn } from "../utils";
+import { getDistanceUnitRatio } from "../utils/unitUtils";
 
 let selectedRiver: Selection<SVGElement, unknown, HTMLElement, unknown>;
 
@@ -176,7 +177,7 @@ function updateRiverWidth(river: River): void {
     })
   );
 
-  const width = `${rn(river.width * options.map.units.distance.scale, 3)} ${options.map.units.distance.unit}`;
+  const width = `${rn(river.width * getDistanceUnitRatio(), 3)} ${options.map.units.distance.unit}`;
   ensureEl<HTMLInputElement>("riverWidth").value = width;
 }
 

@@ -1,6 +1,6 @@
 import { type Layer, Layers } from "@/components/layers";
 import type { Feature } from "@/generators/features-generator";
-import { getFeatureShape, getLandShapes, getWaterCover } from "./draw-landmass";
+import { getFeatureShapes, getLandShapes, getWaterCover } from "./draw-landmass";
 import { getLakeRipples } from "./lake-ripples";
 import { getShadow } from "./tiles/filter-style";
 import { getLineStyle } from "./tiles/line-style";
@@ -70,7 +70,7 @@ function describeLakes(group: Element): SurfaceParams | null {
   const isPlain = line !== undefined && shadow !== undefined && !style.fill.includes("url(");
   if (!lakes.length || lakes.some(lake => !lake) || !isPlain) return null;
 
-  const shapes = lakes.map(getFeatureShape);
+  const shapes = getFeatureShapes(lakes);
   const ripples = describeRipples(group);
   const ops: PaintOp[] = [...ripples.ops];
   const under = ops.length > 0;
@@ -102,7 +102,7 @@ function describeRipples(group: Element): { shapes: [string, string][]; ops: Pai
   const paths = Array.from(group.querySelectorAll(":scope > path")).filter(path => rippled.has(path));
   if (!paths.length) return { shapes: [], ops: [] };
   const getShape = (feature: Feature) => {
-    const [shape, d] = getFeatureShape(feature);
+    const [shape, d] = getFeatureShapes([feature])[0];
     return { shape, box: getBox(getPath(d)!) ?? { x0: 0, y0: 0, x1: 0, y1: 0 } };
   };
   const getArea = ({ x0, y0, x1, y1 }: Box) => (x1 - x0) * (y1 - y0);

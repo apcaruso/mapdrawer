@@ -1071,7 +1071,7 @@ export async function resolveVersionConflicts(mapVersion: string, data: string[]
       .each(function (_el, index) {
         const name = this.id;
         const isDefault = name === "towns";
-        options.map.burgs.groups.push({ name, active: true, order: index + 1, isDefault, preview: "watabou-city" });
+        options.map.burgs.groups.push({ name, active: true, order: index + 1, isDefault });
         if (!this.dataset.icon) this.dataset.icon = "#icon-circle";
 
         const size = Number(this.getAttribute("size") || 2) * 2;
@@ -1111,11 +1111,7 @@ export async function resolveVersionConflicts(mapVersion: string, data: string[]
     validBurgs.forEach(burg => {
       if (!burg.group) Burgs.defineGroup(burg, populations);
 
-      const b = burg as typeof burg & { MFCG?: number };
-      if (b.MFCG) {
-        burg.link = Burgs.getPreview(burg)?.link ?? undefined;
-        delete b.MFCG;
-      }
+      if (burg.MFCG) burg.MFCG = String(burg.MFCG); // a number once
     });
 
     const opts = options as unknown as Record<string, unknown>;

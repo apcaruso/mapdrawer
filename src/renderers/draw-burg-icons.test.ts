@@ -264,3 +264,14 @@ test("on screen the icons start with one element as large as the tiles, left out
   expect(clone.querySelector(".tiles")).toBeNull();
   expect(clone.querySelector("#burg1")).not.toBeNull();
 });
+
+test("an icon makes room for its city the sooner the larger the city is", () => {
+  options.map.units.population = { scale: 1000, urbanization: { rate: 1, density: 10 } } as never;
+  pack.burgs = [{}, { ...pack.burgs[1], population: 1 }, { ...pack.burgs[1], i: 2, population: 40 }] as never;
+  drawBurgIcons();
+  const [village, city] = [1, 2].map(i =>
+    Number(document.getElementById(`burg${i}`)!.style.getPropertyValue("--room"))
+  );
+  expect(village).toBeGreaterThan(city);
+  expect(city).toBeGreaterThan(0);
+});

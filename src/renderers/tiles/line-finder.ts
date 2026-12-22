@@ -3,6 +3,7 @@
 import { viewport } from "@/components/viewport";
 import { Coastline } from "@/generators/coastline-generator";
 import { getPointer } from "@/utils/nodeUtils";
+import { getPorts } from "../waterfronts";
 import { traceLine } from "./local-path";
 import { getCoastWalk } from "./natural-shape";
 import { type Box, getRings, getTrack, intersects, pad, type Track } from "./path-geometry";
@@ -29,7 +30,7 @@ function isLineIn(element: Element, box: Box): boolean {
   const { width, height } = options.map.graph;
   const frame = { x: box.x0, y: box.y0, density: viewport.scale, map: { width, height } };
   const feature = pack.features[Number(element.getAttribute("data-f"))];
-  const walk = feature && Coastline.isNatural(feature) ? getCoastWalk(frame) : undefined;
+  const walk = feature && Coastline.isNatural(feature) ? getCoastWalk(frame, getPorts().get(feature.i)) : undefined;
   return getLine(element).rings.some(
     ({ box: around, track }) =>
       track && intersects(around, pad(box, walk?.reach ?? 0)) && traceLine(track, box, frame, pen, walk)

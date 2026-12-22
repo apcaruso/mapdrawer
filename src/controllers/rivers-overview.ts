@@ -18,6 +18,7 @@ import { getRiverBox, toggleBasinHighlight } from "@/renderers/draw-rivers";
 import { highlightArea } from "@/renderers/overlays/highlight";
 import { downloadFile, getFileName } from "@/utils";
 import { ensureEl, rn } from "../utils";
+import { getDistanceUnitRatio } from "../utils/unitUtils";
 
 const dialogId = "riversOverview" as const;
 const position = { my: "right top", at: "right-10 top+10", of: "svg", collision: "fit" };
@@ -192,7 +193,7 @@ function renderRiversPage(view: TableView<River>): void {
   for (const r of view.rows) {
     const discharge = `${r.discharge} m³/s`;
     const length = `${rn(r.length * options.map.units.distance.scale)} ${unit}`;
-    const width = `${rn(r.width * options.map.units.distance.scale, 3)} ${unit}`;
+    const width = `${rn(r.width * getDistanceUnitRatio(), 3)} ${unit}`;
     const basin = riversById.get(r.basin)?.name;
 
     lines += /* html */ `<div
@@ -224,7 +225,7 @@ function renderRiversPage(view: TableView<River>): void {
   const averageLength = rn(mean(view.all.map(r => r.length))!) || 0;
   ensureEl("riversFooterLength").innerHTML = `${averageLength * options.map.units.distance.scale} ${unit}`;
   const averageWidth = rn(mean(view.all.map(r => r.width))!, 3) || 0;
-  ensureEl("riversFooterWidth").innerHTML = `${rn(averageWidth * options.map.units.distance.scale, 3)} ${unit}`;
+  ensureEl("riversFooterWidth").innerHTML = `${rn(averageWidth * getDistanceUnitRatio(), 3)} ${unit}`;
 
   // add listeners
   body
@@ -268,7 +269,7 @@ function downloadRiversData(): void {
   exported.forEach((r: River) => {
     const discharge = `${r.discharge} m³/s`;
     const length = `${rn(r.length * options.map.units.distance.scale)} ${options.map.units.distance.unit}`;
-    const width = `${rn(r.width * options.map.units.distance.scale, 3)} ${options.map.units.distance.unit}`;
+    const width = `${rn(r.width * getDistanceUnitRatio(), 3)} ${options.map.units.distance.unit}`;
     const basin = riversById.get(r.basin)?.name || "";
     data += `${[r.i, r.name, r.type, discharge, length, width, basin].join(",")}\n`;
   });

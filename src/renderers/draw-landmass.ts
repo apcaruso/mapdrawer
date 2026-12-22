@@ -5,6 +5,8 @@ import type { FillOp } from "@/renderers/tiles/tile-painter";
 import type { Shape } from "@/renderers/tiles/tile-worker";
 import { type SurfaceParams, Tiles } from "@/renderers/tiles/tiles";
 import { ensureEl, findEl } from "@/utils";
+import type { Port } from "./tiles/waterfront";
+import { getPorts } from "./waterfronts";
 
 let drawn: { element: Element; shape: string } | null = null; // what #featurePaths holds
 
@@ -12,16 +14,19 @@ const getLandFeatures = (): Feature[] => pack.features.filter(feature => feature
 // by first cell: an edit that splits an island renumbers the features after it, and those have not changed
 const getShapeId = (feature: Feature): string => `feature:${feature.firstCell}`;
 
-function getOutline(feature: Feature): Shape {
+function getOutline(feature: Feature, ports: Map<number, Port[]>): Shape {
   const d = Coastline.getFeaturePath(feature);
-  return Coastline.isNatural(feature) ? { d } : d;
+  return Coastline.isNatural(feature) ? { d, ports: ports.get(feature.i) } : d;
 }
 
-/** the outline of a feature, as the tile engine names it */
-export const getFeatureShape = (feature: Feature): [string, Shape] => [getShapeId(feature), getOutline(feature)];
+/** the outlines of features, as the tile engine names them */
+export function getFeatureShapes(features: Feature[]): [string, Shape][] {
+  const ports = getPorts();
+  return features.map(feature => [getShapeId(feature), getOutline(feature, ports)]);
+}
 
 /** the outlines of the land and the lakes */
-export const getLandShapes = (): [string, Shape][] => getLandFeatures().map(getFeatureShape);
+export const getLandShapes = (): [string, Shape][] => getFeatureShapes(getLandFeatures());
 
 /** what the land mask lets through, as fills: every island in turn, the lakes cut out of what is under them */
 export const getLandCover = (fill: string): FillOp[] =>
@@ -106,5 +111,5 @@ function drawFeaturePaths(): boolean {
 /** Rebuild one feature's shared path; every layer referencing it follows */
 export function drawFeaturePath(feature: Feature): void {
   findEl(`feature_${feature.i}`)?.setAttribute("d", Coastline.getFeaturePath(feature));
-  Tiles.setShape(...getFeatureShape(feature));
+  Tiles.setShape(...getFeatureShapes([feature])[0]);
 }

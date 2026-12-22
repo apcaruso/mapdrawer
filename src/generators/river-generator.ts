@@ -611,7 +611,7 @@ class RiverModule {
     return rn(this.getRealWidth(offset), 2); // mouth width in km
   }
 
-  /** How wide a river is where it is drawn that far to each side of its course: on the map it is drawn wider */
+  /** How many km wide a river is where it is drawn that far to each side of its course: on the map it is drawn wider */
   getRealWidth(offset: number): number {
     return (offset / 1.5) ** 1.8;
   }

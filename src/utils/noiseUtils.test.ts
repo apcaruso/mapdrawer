@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getHills, getNoise, getRoughNoise, seedOf, toShare } from "./place-noise";
+import { getHills, getNoise, getRoughNoise, seedOf, toShare } from "./noiseUtils";
 
 const places = Array.from({ length: 2000 }, (_, i) => [toShare(i) * 400 - 200, toShare(i + 5000) * 400 - 200]);
 const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;

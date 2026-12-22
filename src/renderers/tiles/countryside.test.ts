@@ -87,10 +87,15 @@ const at = (level: number, place: number) => Math.floor((place * 2 ** level) / 5
 
 describe("paintCountryside", () => {
   it("paints the same along the edge two tiles share", () => {
-    const country = createCountry(() => [0.8, 0.8, 0.2], [100, 100, 0.12]);
+    const country = createCountry(() => [0.8, 0.8, 0.2]);
     const seen = new Set<string>();
-    for (const level of LEVELS) {
-      const [column, row] = [at(level, 99.9), at(level, 100)]; // up close the edge runs through the burg
+    // at level 9 a few edges run through a village
+    const places = [
+      ...LEVELS.map(level => [level, 99.9]),
+      ...[91, 92, 93, 94, 95, 96, 97, 98].map(place => [9, place])
+    ];
+    for (const [level, place] of places) {
+      const [column, row] = [at(level, place), at(level, 100)];
       const edge = ((column + 1) * 512) / 2 ** level;
       const near = (points: [number, number][]) =>
         points
@@ -142,15 +147,12 @@ describe("paintCountryside", () => {
     expect(paint(country, 8, at(8, 125), at(8, 100)).getPoints(WOODS)).toEqual([]);
   });
 
-  it("builds a burg where it is, clear of woods and fields, as far as its people need", () => {
+  it("keeps woods, fields and houses clear of a burg, as far as its people need", () => {
     const radius = 0.12;
     const country = createCountry(() => [1, 0, 0.2], [100, 100, radius]);
     const { getPoints } = paint(country, 11, at(11, 100), at(11, 100));
     const getFar = ([x, y]: [number, number]) => Math.hypot(x - 100, y - 100);
-    const houses = getPoints(ROOF).map(getFar);
-    expect(houses.length).toBeGreaterThan(400);
-    expect(Math.min(...houses)).toBeLessThan(radius / 4);
-    expect(Math.max(...houses)).toBeLessThan(radius * 1.4);
+    expect(getPoints(ROOF)).toEqual([]);
     expect(Math.min(...getPoints(WOODS).map(getFar))).toBeGreaterThan(radius * 0.7);
   });
 

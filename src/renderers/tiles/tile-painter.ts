@@ -1,5 +1,6 @@
 // Paints one tile of a surface on a canvas. A surface is a list of fills, lines and icons, painted in order; no DOM,
 // so a worker runs it
+import type { CityOp } from "./city-painter";
 import type { CountryOp } from "./countryside";
 import type { Frame } from "./local-path";
 import { type Box, intersects, pad, shift } from "./path-geometry";
@@ -46,7 +47,7 @@ export interface ShadowOp {
   shadow: { blur: number; dx: number; dy: number }; // the deviation of the blur and the offset, in map units
 }
 
-export type PaintOp = FillOp | LineOp | IconOp | CountryOp | MaskOp | ShadowOp;
+export type PaintOp = FillOp | LineOp | IconOp | CountryOp | CityOp | MaskOp | ShadowOp;
 
 /**
  * The ops with all that has a size of its own, and not one of the map, that much smaller: how wide lines are, how far a
@@ -62,7 +63,7 @@ export function shrink(ops: PaintOp[], hold: number): PaintOp[] {
       const { blur, dx, dy } = op.shadow;
       return { shadow: { blur: blur * hold, dx: dx * hold, dy: dy * hold } };
     }
-    if ("country" in op) return op;
+    if ("country" in op || "city" in op) return op;
     if ("icons" in op) return { ...op, hold };
     if ("fill" in op) return shrinkFill(op);
     return { ...op, width: op.width * hold, ...(op.dash && { dash: op.dash.map(length => length * hold) }) };
@@ -129,6 +130,7 @@ export interface Painter {
   getLocalLine: (shape: string, box: Box, frame: Frame, dash: number[]) => Path2D | null;
   paintIcons: (canvas: Canvas2D, op: IconOp, box: Box, density: number, frame?: Frame) => boolean; // false: none is there
   paintCountry: (canvas: Canvas2D, op: CountryOp, box: Box, frame: Frame) => boolean;
+  paintCity: (canvas: Canvas2D, op: CityOp, box: Box, frame: Frame) => boolean;
   createPath: () => Path2D;
   createCanvas: (size: number) => Canvas2D; // a clear square canvas
 }
@@ -210,9 +212,10 @@ export function thinEdges(canvas: Pick<Canvas2D, "getImageData" | "putImageData"
 }
 
 /** false when the op leaves the tile as it was */
-function paintOp(sheet: Sheet, op: FillOp | LineOp | IconOp | CountryOp, painter: Painter): boolean {
+function paintOp(sheet: Sheet, op: FillOp | LineOp | IconOp | CountryOp | CityOp, painter: Painter): boolean {
   if ("stroke" in op) return paintLine(sheet, op, painter);
   if ("country" in op) return sheet.frame ? painter.paintCountry(sheet.canvas, op, sheet.box, sheet.frame) : false;
+  if ("city" in op) return sheet.frame ? painter.paintCity(sheet.canvas, op, sheet.box, sheet.frame) : false;
   if (!("icons" in op)) return paintFill(sheet, op, painter);
   const { canvas, box, density, frame } = sheet;
   canvas.globalCompositeOperation = "source-over";

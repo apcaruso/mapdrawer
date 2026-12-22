@@ -1,4 +1,5 @@
 // A worker of the tile engine: it keeps the shapes and surfaces it is sent and paints the tiles it is asked for
+import { type City, type CityOp, isCity, paintCity as paintPlan } from "./city-painter";
 import { type CountryOp, type Countryside, isCountryside, paintCountryside } from "./countryside";
 import { type IconList, isIconList } from "./icon-list";
 import { createIconPainter } from "./icon-painter";
@@ -24,9 +25,10 @@ import {
   TILE_PIXELS,
   thinEdges
 } from "./tile-painter";
+import { FARTHEST } from "./waterfront";
 
 /** what an op names: an outline as path data, one with more to it up close, icons at their places, or the land itself */
-export type Shape = string | NaturalShape | IconList | Countryside;
+export type Shape = string | NaturalShape | IconList | Countryside | City;
 
 export type TileMessage =
   | { type: "shapes"; shapes: [id: string, shape: Shape | null][] } // null: the shape is gone
@@ -89,7 +91,8 @@ function trace(
 ): Path2D | null {
   const path = new Path2D();
   let isDrawn = false;
-  const walk = isNaturalShape(shapes.get(id)?.d) ? getCoastWalk({ density, map }) : undefined;
+  const shape = shapes.get(id)?.d;
+  const walk = isNaturalShape(shape) ? getCoastWalk({ density, map }, shape.ports) : undefined;
   for (const outline of getOutlines(id)) {
     if (!intersects(outline.box, pad(box, walk?.reach ?? 0))) continue;
     if (outline.ring) outline.track ??= getTrack(outline.ring.d);
@@ -107,10 +110,10 @@ function getLocalArea(id: string, box: Box, frame: Frame): Path2D | null {
   const shape = shapes.get(id);
   if (!isNaturalShape(shape?.d) || !shape.d.course)
     return trace(id, box, frame, (track, _, path, walk) => traceArea(track, box, frame, path, walk));
-  if (!getOutlines(id).some(outline => intersects(outline.box, pad(box, BEND_REACH)))) return null;
+  if (!getOutlines(id).some(outline => intersects(outline.box, pad(box, BEND_REACH + FARTHEST)))) return null;
   shape.course ??= getCourseTrack(shape.d.course);
   const path = new Path2D();
-  return shape.course && traceRiver(shape.d.course, shape.course, box, frame, path) ? path : null;
+  return shape.course && traceRiver(shape.d.course, shape.course, box, frame, path, shape.d.pulls) ? path : null;
 }
 
 const getLocalLine = (id: string, box: Box, frame: Frame, dash: number[]): Path2D | null =>
@@ -144,6 +147,11 @@ function paintCountry(canvas: Canvas2D, op: CountryOp, box: Box, frame: Frame): 
   return isCountryside(country) && paintCountryside(canvas, country, op, box, frame, { createPath, createPicture });
 }
 
+function paintCity(canvas: Canvas2D, op: CityOp, box: Box, frame: Frame): boolean {
+  const city = shapes.get(op.city)?.d;
+  return isCity(city) && paintPlan(canvas, city, op, box, frame, createPath);
+}
+
 const painter = {
   getOutlines,
   getLine,
@@ -151,6 +159,7 @@ const painter = {
   getLocalLine,
   paintIcons,
   paintCountry,
+  paintCity,
   createPath,
   createCanvas
 };
@@ -159,7 +168,7 @@ async function paint(surface: string, tile: Tile, map: MapSize, hold: number): P
   const ops = surfaces.get(surface) ?? [];
   const painted = paintTile(ops, tile, map, painter, hold);
   if (!painted) return null;
-  if (ops.some(op => "country" in op)) thinEdges(painted, TILE_PIXELS);
+  if (ops.some(op => "country" in op || "city" in op)) thinEdges(painted, TILE_PIXELS);
   return URL.createObjectURL(await (painted.canvas as OffscreenCanvas).convertToBlob({ type: "image/png" }));
 }
 

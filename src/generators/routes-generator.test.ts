@@ -632,3 +632,36 @@ describe("ensureRouteGroupStyles before a map exists", () => {
     expect(Object.keys((globalThis as any).styles.routes.groups)).toEqual(["roads"]);
   });
 });
+
+describe("RoutesModule.getPath", () => {
+  // two cells of land that share the side from (10, 0) to (10, 10), with water beyond its lower corner
+  const corners = [[10, 0], [10, 10]]; // biome-ignore format: a side
+  const points = [[2, 9, 0], [18, 14, 1]]; // biome-ignore format: a road
+
+  beforeEach(async () => {
+    const cells = { v: [[0, 1], [0, 1], [1]], t: [1, 1, -1], h: [30, 30, 10] }; // biome-ignore format: cells
+    globalThis.pack = {
+      cells,
+      vertices: {
+        p: corners,
+        c: [
+          [0, 1],
+          [0, 1, 2]
+        ]
+      },
+      routes: []
+    } as any;
+    await import("./routes-generator");
+  });
+  const isLed = (group: string) => (globalThis as any).Routes.getPath({ group, points }).includes("10,5");
+
+  it("takes a road by the water across the side its cells share", () => {
+    expect(isLed("roads")).toBe(true);
+  });
+
+  it("leaves alone a road away from the water, and a sea route", () => {
+    expect(isLed("searoutes")).toBe(false);
+    pack.cells.h[2] = 30;
+    expect(isLed("roads")).toBe(false);
+  });
+});

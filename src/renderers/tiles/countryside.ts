@@ -1,9 +1,10 @@
 // The land between the cities seen from close by: woods, fields, villages and the lanes between them, the shade of the
 // hills. None of it is kept anywhere. A tile finds it from what the cells tell of a place and from chance that hangs on
 // the place alone, so that all tiles agree; each level draws what has grown large enough to be seen, faint at first
+
+import { getHills, getNoise, getRoughNoise, mix, seedOf, toShare } from "@/utils/noiseUtils";
 import type { Frame } from "./local-path";
 import type { Box } from "./path-geometry";
-import { getHills, getNoise, getRoughNoise, mix, seedOf, toShare } from "./place-noise";
 import type { Canvas2D } from "./tile-painter";
 
 export interface Countryside {
@@ -136,6 +137,7 @@ interface Village {
   y: number;
   radius: number;
   seed: number;
+  isTown?: boolean;
 }
 
 type Sample = [woods: number, fields: number, height: number];
@@ -202,7 +204,7 @@ class Land {
     this.towns.visit(x * meter, y * meter, reach * meter + this.size, at => {
       const town = { x: towns[at] / meter, y: towns[at + 1] / meter, radius: towns[at + 2] / meter };
       if (Math.hypot(town.x - x, town.y - y) > reach + town.radius) return;
-      found.push({ ...town, seed: seedOf(seed + 12, Math.round(town.x), Math.round(town.y)) });
+      found.push({ ...town, isTown: true, seed: seedOf(seed + 12, Math.round(town.x), Math.round(town.y)) });
     });
     return found;
   }
@@ -506,6 +508,7 @@ class CountryPainter {
     const [ground, shadows, houses] = [this.tools.createPath(), this.tools.createPath(), this.tools.createPath()];
     const areHouses = HOUSE * scale > 2;
     for (const place of this.settled) {
+      if (place.isTown) continue; // the cities have a painter of their own
       if (place.radius * scale > 4) this.addGround(ground, place);
       if (areHouses) this.addHouses(houses, HOUSE * scale > 8 ? shadows : null, place);
       else this.addDisc(houses, this.toX(place.x), this.toY(place.y), Math.max(place.radius * 0.6 * scale, 1.6));

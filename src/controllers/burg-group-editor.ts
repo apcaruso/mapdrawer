@@ -48,7 +48,6 @@ function renderDialog(): void {
           <tr>
             <th data-tip="Rendering order: higher values are rendered on top">Order</th>
             <th data-tip="Type group name">Name</th>
-            <th data-tip="Burg preview generator">Preview generator</th>
             <th data-tip="Set min and max population constraint in population points (see the multiplier in Units Editor)" colspan="3">Population</th>
             <th data-tip="Select allowed biomes">Biomes</th>
             <th data-tip="Select allowed states">States</th>
@@ -121,14 +120,6 @@ function createRow(group: BurgGroup): string {
   return /* html */ `<tr name="${group.name}">
       <td data-tip="Rendering order: higher values are rendered on top"><input type="number" name="order" min="1" max="999" step="1" required value="${group.order || ""}" /></td>
       <td data-tip="Type group name. Must start with a letter or underscore, followed by letters, digits, underscores, or dashes. Spaces are not allowed"><input type="text" name="name" value="${group.name}" required /></td>
-      <td data-tip="Burg preview generator">
-        <select name="preview">
-          <option value="" ${!group.preview ? "selected" : ""}>no</option>
-          <option value="watabou-city" ${group.preview === "watabou-city" ? "selected" : ""}>Watabou City</option>
-          <option value="watabou-village" ${group.preview === "watabou-village" ? "selected" : ""}>Watabou Village</option>
-          <option value="watabou-dwelling" ${group.preview === "watabou-dwelling" ? "selected" : ""}>Watabou Dwelling</option>
-        </select>
-      </td>
       <td data-tip="Set min population constraint in population points (see the multiplier in Units Editor)"><input type="number" name="min" min="0" step="any" value="${group.min || ""}" /></td>
       <td data-tip="Set max population constraint in population points (see the multiplier in Units Editor)"><input type="number" name="max" min="0" step="any" value="${group.max || ""}" /></td>
       <td data-tip="Set population percentile: 0-100, where 90 means the burg must have a population higher than 90% of all burgs"><input type="number" name="percentile" min="0" max="100" step="any" value="${group.percentile || ""}" /></td>
@@ -384,7 +375,6 @@ function rowToGroup(row: Element): BurgGroup {
     order: input("order").valueAsNumber,
     active: input("active").checked,
     isDefault: input("isDefault").checked,
-    preview: row.querySelector<HTMLSelectElement>('select[name="preview"]')!.value || undefined,
     min: getConstraint("min"),
     max: getConstraint("max"),
     percentile: getConstraint("percentile"),

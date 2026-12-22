@@ -4,7 +4,7 @@ import { Emblems } from "@/generators/emblems-generator";
 import type { BurgGroup } from "@/types/burg-groups";
 import type { Emblem } from "@/types/emblems";
 import { safeParseJSON } from "@/utils/stringUtils";
-import { each, gauss, minmax, normalize, P, rn } from "../utils";
+import { gauss, P, rn } from "../utils";
 import { type CultureType, DEFAULT_CULTURE_TYPE } from "./cultures-generator";
 import { NON_NAVIGABLE_LAKE_SUBTYPES } from "./features-generator";
 import type { Label } from "./labels-generator";
@@ -423,16 +423,14 @@ class BurgModule {
         name: "capital",
         active: true,
         order: 9,
-        features: { capital: true },
-        preview: "watabou-city"
+        features: { capital: true }
       },
       {
         name: "city",
         active: true,
         order: 8,
         percentile: 90,
-        min: 5,
-        preview: "watabou-city"
+        min: 5
       },
       {
         name: "fort",
@@ -469,23 +467,20 @@ class BurgModule {
         active: true,
         order: 2,
         min: 0.1,
-        max: 2,
-        preview: "watabou-village"
+        max: 2
       },
       {
         name: "hamlet",
         active: true,
         order: 1,
         features: { plaza: false },
-        max: 0.1,
-        preview: "watabou-village"
+        max: 0.1
       },
       {
         name: "town",
         active: true,
         order: 7,
-        isDefault: true,
-        preview: "watabou-city"
+        isDefault: true
       }
     ];
   }
@@ -570,176 +565,6 @@ class BurgModule {
       if (!burg.i || burg.removed) return;
       this.defineGroup(burg, populations);
     });
-  }
-
-  private createWatabouCityLinks(burg: Burg) {
-    const cells = pack.cells;
-    const { i, name, population: burgPopulation, cell } = burg;
-    const burgSeed = burg.MFCG || options.map.seed + String(burg.i).padStart(4, "0");
-
-    const sizeRaw =
-      2.13 *
-      ((burgPopulation! * options.map.units.population.scale) / options.map.units.population.urbanization.density) **
-        0.385;
-    const size = minmax(Math.ceil(sizeRaw), 6, 100);
-    const population = rn(
-      burgPopulation! * options.map.units.population.scale * options.map.units.population.urbanization.rate
-    );
-
-    const river = cells.r[cell] ? 1 : 0;
-    const coast = Number((burg.port || 0) > 0);
-    const sea = (() => {
-      if (!coast || !cells.haven[cell]) return null;
-
-      // calculate see direction: 0 = east, 0.5 = north, 1 = west, 1.5 = south
-      const [x1, y1] = cells.p[cell];
-      const [x2, y2] = cells.p[cells.haven[cell]];
-      const deg = (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI;
-
-      if (deg <= 0) return rn(normalize(Math.abs(deg), 0, 180), 2);
-      return rn(2 - normalize(deg, 0, 180), 2);
-    })();
-
-    const arableBiomes = river ? [1, 2, 3, 4, 5, 6, 7, 8] : [5, 6, 7, 8];
-    const farms = +arableBiomes.includes(cells.biome[cell]);
-
-    const citadel = Number(burg.citadel ?? 0);
-    const urban_castle = Number(citadel && each(2)(i as number));
-
-    const hub = Number(Routes.isCrossroad(cell));
-    const walls = Number(burg.walls ?? 0);
-    const plaza = Number(burg.plaza ?? 0);
-    const temple = Number(burg.temple ?? 0);
-    const shantytown = Number(burg.shanty ?? 0);
-
-    const style = "natural";
-
-    const url = new URL("https://watabou.github.io/city-generator/");
-    url.search = new URLSearchParams({
-      name: name || "",
-      population: population.toString(),
-      size: size.toString(),
-      seed: burgSeed,
-      river: river.toString(),
-      coast: coast.toString(),
-      farms: farms.toString(),
-      citadel: citadel.toString(),
-      urban_castle: urban_castle.toString(),
-      hub: hub.toString(),
-      plaza: plaza.toString(),
-      greens: plaza ? "1" : "0",
-      temple: temple.toString(),
-      walls: walls.toString(),
-      shantytown: shantytown.toString(),
-      style
-    }).toString();
-    if (sea) url.searchParams.append("sea", sea.toString());
-
-    const link = url.toString();
-    return { link, preview: `${link}&preview=1` };
-  }
-
-  private createWatabouVillageLinks(burg: Burg) {
-    const { cells, features } = pack;
-    const { i, population, cell } = burg;
-
-    const burgSeed = options.map.seed + String(i).padStart(4, "0");
-    const pop = rn(population! * options.map.units.population.scale * options.map.units.population.urbanization.rate);
-    const tags = [];
-
-    if (cells.r[cell] && cells.haven[cell]) tags.push("estuary");
-    else if (cells.haven[cell] && features[cells.f[cell]].cells === 1) tags.push("island,district");
-    else if (burg.port) tags.push("coast");
-    else if (cells.conf[cell]) tags.push("confluence");
-    else if (cells.r[cell]) tags.push("river");
-    else if (pop < 200 && each(4)(cell)) tags.push("pond");
-
-    const connectivityRate = Routes.getConnectivityRate(cell);
-    tags.push(connectivityRate > 1 ? "highway" : connectivityRate === 1 ? "dead end" : "isolated");
-
-    const biome = cells.biome[cell];
-    const arableBiomes = cells.r[cell] ? [1, 2, 3, 4, 5, 6, 7, 8] : [5, 6, 7, 8];
-    if (!arableBiomes.includes(biome)) tags.push("uncultivated");
-    else if (each(6)(cell)) tags.push("farmland");
-
-    const temp = grid.cells.temp[cells.g[cell]];
-    if (temp <= 0 || temp > 28 || (temp > 25 && each(3)(cell))) tags.push("no orchards");
-
-    if (!burg.plaza) tags.push("no square");
-    if (burg.walls) tags.push("palisade");
-
-    if (pop < 100) tags.push("sparse");
-    else if (pop > 300) tags.push("dense");
-
-    const width = (() => {
-      if (pop > 1500) return 1600;
-      if (pop > 1000) return 1400;
-      if (pop > 500) return 1000;
-      if (pop > 200) return 800;
-      if (pop > 100) return 600;
-      return 400;
-    })();
-    const height = rn(width / 2.05);
-
-    const style = (() => {
-      if ([1, 2].includes(biome)) return "sand";
-      if (temp <= 5 || [9, 10, 11].includes(biome)) return "snow";
-      return "default";
-    })();
-
-    const url = new URL("https://watabou.github.io/village-generator/");
-    url.search = new URLSearchParams({
-      pop: pop.toString(),
-      name: burg.name || "",
-      seed: burgSeed,
-      width: width.toString(),
-      height: height.toString(),
-      style,
-      tags: tags.join(",")
-    }).toString();
-
-    const link = url.toString();
-    return { link, preview: `${link}&preview=1` };
-  }
-
-  private createWatabouDwellingLinks(burg: Burg) {
-    const burgSeed = options.map.seed + String(burg.i).padStart(4, "0");
-    const pop = rn(
-      burg.population! * options.map.units.population.scale * options.map.units.population.urbanization.rate
-    );
-
-    const tags = (() => {
-      if (pop > 200) return ["large", "tall"];
-      if (pop > 100) return ["large"];
-      if (pop > 50) return ["tall"];
-      if (pop > 20) return ["low"];
-      return ["small"];
-    })();
-
-    const url = new URL("https://watabou.github.io/dwellings/");
-    url.search = new URLSearchParams({
-      pop: pop.toString(),
-      name: "",
-      seed: burgSeed,
-      tags: tags.join(",")
-    }).toString();
-
-    const link = url.toString();
-    return { link, preview: `${link}&preview=1` };
-  }
-
-  getPreview(burg: Burg): { link: string | null; preview: string | null } {
-    const previewGeneratorsMap: Record<string, (burg: Burg) => { link: string | null; preview: string | null }> = {
-      "watabou-city": (burg: Burg) => this.createWatabouCityLinks(burg),
-      "watabou-village": (burg: Burg) => this.createWatabouVillageLinks(burg),
-      "watabou-dwelling": (burg: Burg) => this.createWatabouDwellingLinks(burg)
-    };
-    if (burg.link) return { link: burg.link, preview: burg.link };
-
-    const group = options.map.burgs.groups.find(group => group.name === burg.group);
-    if (!group?.preview || !previewGeneratorsMap[group.preview]) return { link: null, preview: null };
-
-    return previewGeneratorsMap[group.preview](burg);
   }
 
   /** a new burg at the point; `connect` links it to the road network */

@@ -84,6 +84,26 @@
       "mask": "url(#land)"
     }
   },
+  "cities": {
+    "attrs": {
+      "opacity": 1,
+      "filter": null
+    },
+    "options": {
+      "ground": "#1b2433",
+      "streets": "#46536e",
+      "yards": "#1c2f35",
+      "roofs": [
+        "#a87f45",
+        "#8d6a3b",
+        "#c1944f"
+      ],
+      "walls": "#8b98b3",
+      "landmarks": "#e3c98d",
+      "trees": "#1f4a3e",
+      "wood": "#6b563c"
+    }
+  },
   "countryside": {
     "attrs": {
       "opacity": 0.9,

@@ -9,7 +9,7 @@ export interface MapView {
   layers: readonly LayerId[];
 }
 
-const BASE: LayerId[] = ["lakes", "countryside", "rivers", "ice", "scaleBar", "vignette"];
+const BASE: LayerId[] = ["lakes", "countryside", "cities", "rivers", "ice", "scaleBar", "vignette"];
 const PLACES: LayerId[] = ["routes", "burgIcons", "labels", "markers"]; // what was drawn stays in every view
 
 export const MAP_VIEWS = {

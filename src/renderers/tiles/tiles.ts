@@ -5,9 +5,10 @@ import type { LayerId } from "@/components/layers";
 import { getHold, isMapPictured } from "@/components/viewport";
 import { Styles } from "@/generators/styles";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
+import { type CityOp, getCityBox, isCity } from "./city-painter";
 import { type CountryOp, getCountryChange, isCountryside } from "./countryside";
 import { getIconsBox, getIconsChange, isIconList, isSameIcons } from "./icon-list";
-import { BEND_REACH, getPath, isNaturalShape } from "./natural-shape";
+import { BEND_REACH, getPath, getPullsChange, isNaturalShape, isSameNatural } from "./natural-shape";
 import { type Box, getBox, getChangedBox, intersects, pad, shift, union } from "./path-geometry";
 import type { Drawing } from "./symbol-drawing";
 import {
@@ -28,6 +29,7 @@ import {
 import { type FillOp, getLineReach, getShadowReach, type IconOp, type LineOp, type PaintOp } from "./tile-painter";
 import { canFade, fade, getFade, getRuns } from "./tile-sharing";
 import type { Shape, TileMessage, TileReply } from "./tile-worker";
+import { FARTHEST } from "./waterfront";
 
 export interface SurfaceParams {
   group: Element; // the layer group the tiles are shown in
@@ -107,6 +109,7 @@ export const TILED_LAYERS: LayerId[] = [
   "landmass",
   "heightmap",
   "countryside",
+  "cities",
   "coastline",
   "borders",
   "relief",
@@ -308,16 +311,20 @@ function setShape(key: string, d: Shape): void {
 const isSameShape = (a: Shape | undefined, b: Shape): boolean =>
   a === b ||
   (isIconList(a) && isIconList(b) && isSameIcons(a, b)) ||
-  (isNaturalShape(a) && isNaturalShape(b) && a.d === b.d) ||
-  (isCountryside(a) && isCountryside(b) && getCountryChange(a, b) === null);
+  (isNaturalShape(a) && isNaturalShape(b) && isSameNatural(a, b)) ||
+  (isCountryside(a) && isCountryside(b) && getCountryChange(a, b) === null) ||
+  (isCity(a) && isCity(b) && a.key === b.key);
 
 /** where a shape shows another picture than before; undefined: that cannot be told, or is everywhere */
 function getShapeChange(before: Shape, after: Shape, isWhole: boolean): Box | null | undefined {
   if (isIconList(before)) return isIconList(after) ? getIconsChange(before, after) : undefined;
   if (isCountryside(before)) return isCountryside(after) ? getCountryChange(before, after) : undefined;
-  if (isIconList(after) || isCountryside(after) || isNaturalShape(before) !== isNaturalShape(after)) return undefined;
+  if (isCity(before)) return isCity(after) ? union(getCityBox(before), getCityBox(after)) : undefined;
+  if (isIconList(after) || isCountryside(after) || isCity(after) || isNaturalShape(before) !== isNaturalShape(after))
+    return undefined;
   const change = getChangedBox(getPath(before)!, getPath(after)!, isWhole);
-  return change && isNaturalShape(after) ? pad(change, BEND_REACH) : change;
+  if (change === undefined || !isNaturalShape(before) || !isNaturalShape(after)) return change;
+  return union(change && pad(change, BEND_REACH + FARTHEST), getPullsChange(before, after));
 }
 
 function setShapeData(key: string, d: Shape): void {
@@ -391,10 +398,10 @@ const isWanted = (surface: Surface, tile: Tile): boolean => tile.level === BASE_
 
 function flatten(ops: PaintOp[]): FlatOp[] {
   const still = { dx: 0, dy: 0, reach: 0, isDashed: false };
-  const toFlat = (op: FillOp | LineOp | IconOp | CountryOp, prefix: string): FlatOp => ({
+  const toFlat = (op: FillOp | LineOp | IconOp | CountryOp | CityOp, prefix: string): FlatOp => ({
     ...still,
     key: prefix + JSON.stringify(op),
-    shape: "icons" in op ? op.icons : "country" in op ? op.country : op.shape,
+    shape: "icons" in op ? op.icons : "country" in op ? op.country : "city" in op ? op.city : op.shape,
     ...("stroke" in op && { reach: getLineReach(op), isDashed: Boolean(op.dash?.length) }),
     ...("fill" in op && { dx: op.dx ?? 0, dy: op.dy ?? 0 })
   });
@@ -411,6 +418,7 @@ function getShapeBox(key: string): Box | null | undefined {
   const shape = shapes.get(key);
   if (!shape) return null;
   if (isCountryside(shape.d)) return undefined;
+  if (isCity(shape.d)) return getCityBox(shape.d);
   shape.bounds ??= { box: isIconList(shape.d) ? getIconsBox(shape.d) : getBox(getPath(shape.d)!) };
   return shape.bounds.box;
 }

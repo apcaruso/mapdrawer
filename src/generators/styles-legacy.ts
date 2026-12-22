@@ -25,6 +25,7 @@ const PRESET_ROUTES: Record<string, PresetRoute> = {
   "#map": { path: ["map"], options: { "data-filter": "dataFilter" }, drop: ["background-color"] },
   "#armies": { path: ["military"], options: { "font-size": "fontSize", "box-size": "boxSize" } },
   "#biomes": { path: ["biomes"] },
+  "#cities": { path: ["cities"] },
   "#countryside": { path: ["countryside"] },
   "#cells": { path: ["cells"] },
   "#gridOverlay": { path: ["grid"], options: { type: "type", scale: "scale", dx: "dx", dy: "dy" } },

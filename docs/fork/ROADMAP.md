@@ -26,7 +26,7 @@
 | 7.1 — Correzioni dalla prova d'uso | ✅ | Disegnare le nazioni e cambiare vista. Vedi sotto |
 | 8 — Generatori come assistenti | ❌ scartato | Decisione dell'utente: è uno strumento per disegnare, la generazione non serve |
 | 9 — Rifinitura | in corso | Priorità: workflow fluido e nessun bug invalidante. Vedi sotto |
-| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 fatta: motore a tasselli, con mare, terre, altimetria, costa, confini, rilievo, fiumi e strade, e zoom fluido, che durante il gesto scala la mappa già disegnata senza ricalcolare i livelli della pagina; lo spostamento prepara in anticipo ciò che sta per entrare nella vista. Fase 3 fatta: zoom continuo fino a un metro per pixel, con icone, nomi e tratti fermi sullo schermo. Fase 4 fatta: costa, laghi e fiumi che si fanno più fini da vicino, e tra una città e l'altra boschi, campi, villaggi e rilievo ombreggiato. Vedi sotto |
+| 10 — Zoom continuo fino alle città | in corso | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 fatta: motore a tasselli, con mare, terre, altimetria, costa, confini, rilievo, fiumi e strade, e zoom fluido, che durante il gesto scala la mappa già disegnata senza ricalcolare i livelli della pagina; lo spostamento prepara in anticipo ciò che sta per entrare nella vista. Fase 3 fatta: zoom continuo fino a un metro per pixel, con icone, nomi e tratti fermi sullo schermo. Fase 4 fatta: costa, laghi e fiumi che si fanno più fini da vicino, e tra una città e l'altra boschi, campi, villaggi e rilievo ombreggiato. Fase 5 fatta: ogni città ha la sua pianta sulla mappa, fino alle singole case, al posto del riquadro di Watabou. Resta la Fase 6: ridisegnare le città a mano. Vedi sotto |
 
 Lingua dell'interfaccia: **inglese**. Moduli nascosti: economia (beni, mercati, produzione, commercio), militare, journeys.
 
@@ -1832,15 +1832,66 @@ spostamento, la Fase 3 per i porti).
 - **Andata e ritorno**: zoom avanti, indietro, modifica da lontano, annullamento e livello spento e riacceso riportano
   alla stessa immagine.
 - Guardati tutti i 14 stili, le viste politica e fisica, porti, città interne, fiumi e montagne.
-- Test nuovi: `countryside`, `draw-countryside`, `place-noise`, `natural-shape`; ampliati `coastline-generator`,
+- Test nuovi: `countryside`, `draw-countryside`, `noiseUtils`, `natural-shape`; ampliati `coastline-generator`,
   `layers`, `tile-painter`.
 
 **Limiti noti.**
-- **Le case delle città sono un riempitivo**: file di case attorno al centro, senza porto, mura o piazze. La pianta
-  vera è la Fase 5.
+- (Risolto nella Fase 5: le case delle città erano un riempitivo, senza porto, mura o piazze.)
 - **Le strade** hanno ancora uno spessore da mappa, e le stradine dei villaggi non si collegano a loro.
 - **I ghiacciai** restano poligoni dai lati dritti.
 - **Nei file esportati** (SVG, PNG) il paesaggio non c'è, nemmeno in quelli presi da vicino.
+- **Nessuna misura con una GPU.**
+
+### Cosa fa lo Step 10, Fase 5: città generate sulla mappa
+
+**Il problema.** La pianta di una città era un riquadro a parte, disegnato da un sito esterno (Watabou) che non
+sapeva nulla della mappa: strade, coste e fiumi non combaciavano. Sulla mappa, da vicino, c'erano solo file di case.
+E i porti stavano spesso a chilometri dall'acqua, perché una cella è molto più larga di una città.
+
+**Rimedio.**
+- **Una pianta per ogni città** (`city-generator.ts`). Vie principali che proseguono le strade della mappa, piazza,
+  chiesa, cittadella, quartieri ricchi e poveri, isolati e case, mura con torri e porte, sobborghi, moli e ponti.
+  La grandezza è quella vera: 120 abitanti per ettaro, alla scala della mappa.
+  - Rispetta le caselle della scheda (mura, cittadella, porto, piazza, tempio, baraccopoli) e la popolazione.
+  - **Non è salvata**: dagli stessi dati esce sempre la stessa città. Cambia solo se cambiano la città, le strade o le
+    acque lì attorno.
+- **L'acqua arriva alla città** (`waterfronts.ts`, `tiles/waterfront.ts`). Da vicino la costa e il fiume si spostano
+  con dolcezza fino al porto o alla riva della città, e tornano al loro posto poco più in là. Ai livelli normali non
+  cambia nulla.
+- **Disegnata nei tasselli** (nuovo livello "Cities", `draw-cities.ts`, `tiles/city-painter.ts`). L'icona sfuma nella
+  sagoma dei tetti quando la città supera una decina di pixel, poi compaiono isolati, case, colmi dei tetti e alberi.
+  È acceso anche nelle mappe salvate prima, si spegne dal pannello dei livelli, e *night* e *cyberpunk* hanno colori
+  loro.
+- **Scheda della città.** Il riquadro di Watabou non c'è più. *Locate* porta dentro la città, il pulsante accanto la
+  dispone in un altro modo, e chi vuole può ancora collegare una mappa propria.
+- **Strade lungo l'acqua** (`Routes.getPath`). Passano da una cella all'altra senza tagliare l'angolo sull'acqua.
+- **Fiumi.** La larghezza vera era letta in unità di mappa invece che in chilometri: ora segue la scala della mappa.
+
+**Misure** (50k celle, 1.292 città, tasselli accesi, vista politica, senza GPU; "Prima" è la Fase 4).
+
+| | Prima | Dopo |
+| --- | --- | --- |
+| Generare una città: tipica / una su dieci oltre / la più lenta | – | 12 / 26 / 165 ms, fuori dalla pagina |
+| Porti senza molo, su 251 | – | 1 |
+| Zoom continuo con la rotella, da 1 a 4.828: pausa tipica / 9 su 10 entro | 17 / 27 ms | 17 / 29 ms |
+| Trascinamento a zoom 300 / 1.200 / 4.000: pausa tipica | 17 / 17 / 17 ms | 17 / 17 / 17 ms |
+| Livello Cities, thread principale a ogni passo di zoom | – | 7–18 ms |
+| Arrivo a zoom 36–1.200: vista completa | – | 0,5–2,3 s |
+
+**Verifiche.**
+- **Aspetto a zoom 4 e 12**: come prima (al più 41 pixel diversi, entro 2 livelli su 255). A zoom 1 e 3 cambiano solo
+  le strade lungo l'acqua.
+- **Una mappa salvata con la Fase 4** si apre con le sue città, uguali a quelle della stessa mappa salvata ora.
+- **Tasselli vicini** dipingono la stessa città lungo il bordo comune, verificato da test.
+- Guardati porti, città sui fiumi, la più grande, i villaggi più piccoli, e gli stili *night* e *cyberpunk*.
+- Test nuovi: `city-generator`, `convexUtils`, `waterfronts`, `city-painter`, `draw-cities`; ampliati `natural-shape`,
+  `routes-generator`, `draw-burg-icons`.
+
+**Limiti noti.**
+- **Le città non si possono ancora ridisegnare a mano**: è la Fase 6. Un clic sulle case non apre la scheda.
+- **Le strade** fuori dalle città hanno ancora uno spessore da mappa.
+- **Circa un porto su dieci** ha un breve tratto di strada che passa sopra l'insenatura avvicinata alla città.
+- **Nei file esportati** (SVG, PNG) le piante non ci sono, nemmeno in quelli presi da vicino.
 - **Nessuna misura con una GPU.**
 
 ### Misure dopo lo Step 1

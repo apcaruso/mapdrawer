@@ -6,17 +6,22 @@ import type { PaintOp } from "@/renderers/tiles/tile-painter";
 import type { Shape } from "@/renderers/tiles/tile-worker";
 import { type SurfaceParams, Tiles } from "@/renderers/tiles/tiles";
 import {
+  type Box,
   boundsIntersect,
   Scene,
   ViewportLayers,
   type ViewportRenderContext
 } from "@/renderers/viewport/viewport-renderer";
 import type { Point } from "@/types/global";
+import { getMetersInMapUnit } from "@/utils/unitUtils";
+import type { RiverPull } from "./tiles/waterfront";
+import { getRiverPulls } from "./waterfronts";
 
-interface RiverShape {
+export interface RiverShape {
   id: string;
   path: string;
   course: Float64Array; // see NaturalShape
+  pulls?: RiverPull[]; // likewise
   x0: number;
   y0: number;
   x1: number;
@@ -28,6 +33,7 @@ const layer = ViewportLayers.register({ id: "rivers", render: reconcileRivers })
 const rendered = new WeakMap<Element, { shape: RiverShape; fill: string | null }>();
 
 const SURFACE = "rivers";
+const NEAR = 20; // map units a river may stray from its cells
 const BANK = 0.7; // of the way from the middle of a river to a burg by it, how much is water at most
 
 let editedRiverId: string | null = null; // edited river is rendered even when off-screen
@@ -41,11 +47,30 @@ export function drawRivers(): void {
     const shape = buildShape(river);
     if (shape) shapes.push(shape);
   }
+  leadRivers(shapes);
   scene.replace(shapes);
   if (basinColors) basinColors = getBasinColors();
   tile();
   layer.render();
   TIME && console.timeEnd("drawRivers");
+}
+
+function leadRivers(shapes: RiverShape[]): void {
+  const getPulls = getRiverPulls(shapes);
+  for (const shape of shapes) shape.pulls = getPulls(shape);
+}
+
+/** a river as the tile engine names it */
+export const getRiverShape = ({ id, path, course, pulls }: RiverShape): [string, Shape] => [
+  id,
+  { d: path, course, pulls }
+];
+
+/** the rivers that are drawn, led to the burgs as they are now */
+export function getRiverShapes(): [string, Shape][] {
+  if (!scene.valid) return [];
+  leadRivers(Array.from(scene.values()));
+  return Array.from(scene.values(), getRiverShape);
 }
 
 /** Drop the paths and the scene behind them: a hidden layer must not keep a map's worth of geometry */
@@ -60,6 +85,7 @@ export function redrawRiver(river: River): void {
   const shape = buildShape(river);
   if (!shape || !scene.valid) return;
   scene.set(shape);
+  leadRivers(Array.from(scene.values()));
   if (shape.id !== editedRiverId) tile();
   layer.render();
 }
@@ -78,6 +104,18 @@ function handBack(): void {
   if (!Tiles.isSettled()) return void requestAnimationFrame(handBack);
   shapedId = null;
   layer.render();
+}
+
+/** the rivers that may pass a box, drawn or not */
+export function getRiversIn(box: Box): RiverShape[] {
+  if (scene.valid) return Array.from(scene.values()).filter(shape => boundsIntersect(shape, box));
+  const isNear = (cellId: number) => {
+    const [x, y] = pack.cells.p[cellId] ?? [Infinity, Infinity];
+    return x > box.x0 - NEAR && x < box.x1 + NEAR && y > box.y0 - NEAR && y < box.y1 + NEAR;
+  };
+  const near = pack.rivers.filter(({ cells }) => cells?.some(isNear)).flatMap(river => buildShape(river) ?? []);
+  leadRivers(near);
+  return near.filter(shape => boundsIntersect(shape, box));
 }
 
 /** Bounding box of the rendered river, available whether or not the river is currently materialized */
@@ -141,7 +179,7 @@ function buildShape(river: River): RiverShape | null {
     if (flux > maxFlux) maxFlux = flux;
     const half = Rivers.getOffset({ flux: maxFlux, pointIndex: index, widthFactor, startingWidth: sourceWidth });
     // a river narrows where it passes a burg: the burg stands on its bank
-    let real = Rivers.getRealWidth(half) / 2;
+    let real = (Rivers.getRealWidth(half) * 500) / getMetersInMapUnit();
     for (const burg of burgs) real = Math.min(real, Math.sqrt((burg.x - x) ** 2 + (burg.y - y) ** 2) * BANK);
     const at = index * COURSE_STEP;
     [course[at], course[at + 1], course[at + 2], course[at + 3]] = [x, y, half, real];
@@ -183,7 +221,7 @@ function describeRivers(group: Element): SurfaceParams | null {
   const ops: PaintOp[] = tiled.map(({ id }) => ({ shape: id, fill: basinColors?.get(id) ?? fill, rule: "nonzero" }));
   return {
     group,
-    shapes: [...tiled.map(({ id, path, course }): [string, Shape] => [id, { d: path, course }]), ...getLandShapes()],
+    shapes: [...tiled.map(getRiverShape), ...getLandShapes()],
     ops: [...ops, { mask: getLandCover("#000") }],
     masked: true,
     hit: "fill"

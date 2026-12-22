@@ -5,7 +5,7 @@ import { ensureEl } from "@/utils/nodeUtils";
 import { roundedLine } from "@/utils/pathUtils";
 import { getCoastalDistances, getCoastalWaves } from "./coastal-waves";
 import { drawCoastalBands, getCoastalBandReach, hideBands, removeCoastalBands } from "./draw-coastal-bands";
-import { getFeatureShape } from "./draw-landmass";
+import { getFeatureShapes } from "./draw-landmass";
 import { getLineStyle } from "./tiles/line-style";
 import type { PaintOp } from "./tiles/tile-painter";
 import type { Shape } from "./tiles/tile-worker";
@@ -126,7 +126,7 @@ function describeWaves(group: Element): SurfaceParams | null {
   const line = path && getLineStyle(path);
   if (!path || !line) return null;
   const alpha = (line.alpha ?? 1) * Number(getComputedStyle(path).opacity);
-  const land = pack.features.filter(feature => feature?.land).map(getFeatureShape);
+  const land = getFeatureShapes(pack.features.filter(feature => feature?.land));
   const clear: PaintOp[] = land.flatMap(([shape]) => [
     { shape, fill: "#000", rule: "nonzero", cut: true },
     ...(waveHalo > 0 ? [{ shape, stroke: "#000", width: waveHalo, join: "round" as const, cut: true }] : [])

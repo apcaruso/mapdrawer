@@ -26,6 +26,7 @@ This glossary covers core terminology, data structures, and concepts used throug
 
 - **Culture**: A group of cells sharing cultural traits and modifiers.
 - **Burg**: A settlement or city on the map, with population, culture, production, and so on.
+- **City Plan**: The streets, wards, houses, walls and harbor of a Burg, laid out from its site (people, features, roads, shores) and shown on the map up close. Never saved: the same site gives the same plan.
 - **State**: A political entity (country, kingdom, etc.) grouping multiple burgs.
 - **Province**: A political or administrative subdivision of a State.
 - **Religion**: A belief system and organization spreading across cells and burgs.

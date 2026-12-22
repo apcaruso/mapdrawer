@@ -4,25 +4,27 @@ import { Layers } from "@/components/layers";
 import { Notes } from "@/components/notes";
 import { clearMainTip, tip } from "@/components/tooltips";
 import { applyDefaultViewboxEvents } from "@/components/viewbox-events";
+import { viewport } from "@/components/viewport";
 import { Controllers } from "@/controllers";
 import { removeEmblem } from "@/renderers/draw-emblems";
 import { EmblemRenderer } from "@/renderers/emblems/renderer";
 import { getHeight, openURL, speak } from "@/utils";
 import { MAX_ZOOM, PAN_ZOOM_IDENTITY, type PanZoom, panBy, zoomAt } from "@/utils/panZoomUtils";
 import type { Burg } from "../generators/burgs-generator";
+import { getCityPeople, getCityRadius } from "../generators/city-generator";
 import type { Market } from "../generators/markets-generator";
 import { convertTemperature, ensureEl, escapeHtml, getPointer, getTemperatureLikeness, rand, rn } from "../utils";
 import type { PromptOptions } from "../utils/commonUtils";
+import { getMetersInMapUnit } from "../utils/unitUtils";
 
 declare const prompt: (text: string, options: PromptOptions, callback: (value: string | number) => void) => void;
 
 let selected: Selection<any, any, any, any> | null = null;
 let selectedId: number | null = null;
 let previewTransform: PanZoom = { ...PAN_ZOOM_IDENTITY };
-let previewMaxZoom = MAX_ZOOM;
 let previewCommittedK = 1;
 let previewSettleTimer = 0;
-let previewLayoutLocked = false;
+const CITY_VIEW = 0.35; // of the view a city takes on each side of its middle once located
 
 function open(id: number | string): void {
   if (customization) return;
@@ -182,9 +184,9 @@ function renderDialog(): void {
             </div>
           </div>
         </div>
-        <div id="burgPreviewSection" data-tip="Burg map preview: scroll to zoom, drag to pan" style="display: flex; flex-direction: column">
+        <div id="burgPreviewSection" data-tip="The map linked to the burg: scroll to zoom, drag to pan" style="display: flex; flex-direction: column">
           <div style="display: flex; justify-content: space-between">
-            <span>Burg preview:</span>
+            <span>Linked map:</span>
             <div style="display: flex; gap: 0.5em">
               <i id="burgPreviewReset" data-tip="Reset preview zoom" class="icon-ccw pointer"></i>
               <i id="burgLinkOpen" data-tip="Open burg map in a new tab" class="icon-link-ext pointer"></i>
@@ -218,8 +220,9 @@ function renderDialog(): void {
         </div>
         <button id="burgEditLabel" data-tip="Edit this burg label" class="icon-font"></button>
         <button id="burgEditEmblem" data-tip="Edit emblem" class="icon-shield-alt"></button>
-        <button id="burgSetPreviewLink" data-tip="Set custom burg map URL" class="icon-map-o"></button>
-        <button id="burgLocate" data-tip="Zoom map and center view in the burg" class="icon-target"></button>
+        <button id="burgSetPreviewLink" data-tip="Link a burg map of your own" class="icon-map-o"></button>
+        <button id="burgLocate" data-tip="Zoom in on the city, down to its streets" class="icon-target"></button>
+        <button id="burgReplan" data-tip="Lay the city out in another way" class="icon-arrows-cw"></button>
         <button
           id="burgProductionOverview"
           data-tip="Show production overview for this burg"
@@ -271,6 +274,7 @@ function renderDialog(): void {
   ensureEl("burgSetPreviewLink").addEventListener("click", setCustomPreview);
   ensureEl("burgEditEmblem").addEventListener("click", openEmblemEdit);
   ensureEl("burgLocate").addEventListener("click", zoomIntoBurg);
+  ensureEl("burgReplan").addEventListener("click", replanBurg);
   ensureEl("burgEditLabel").addEventListener("click", editBurgLabel);
   ensureEl("burgRelocate").addEventListener("click", toggleRelocateBurg);
   ensureEl("burglLegend").addEventListener("click", editBurgLegend);
@@ -383,15 +387,13 @@ function generateNameCulture(): void {
 
 function changePopulation(): void {
   const id = getSelectedId();
-  const burg = pack.burgs[id];
-
   pack.burgs[id].population = rn(
     ensureEl<HTMLInputElement>("burgPopulation").valueAsNumber /
       options.map.units.population.scale /
       options.map.units.population.urbanization.rate,
     4
   );
-  updateBurgPreview(burg);
+  Layers.draw("burgIcons");
 }
 
 function changeTreasury(this: HTMLInputElement): void {
@@ -424,7 +426,7 @@ function toggleFeature(this: HTMLElement): void {
   this.classList.toggle("inactive", !(burg as any)[feature]);
 
   ensureEl("burgEditAnchorStyle").style.display = burg.port ? "inline-block" : "none";
-  updateBurgPreview(burg);
+  Layers.draw("cities");
 }
 
 function confirmRemoveMarket(market: Market): void {
@@ -562,10 +564,7 @@ function getPreviewViewport(): { width: number; height: number } {
 }
 
 // mid-gesture the frame is scaled with a cheap transform; the layout size is committed
-// only once the gesture settles, as generators re-render asynchronously on resize.
-// canvas-backed generators (watabou) never commit at all: resizing clears their canvas
-// to transparent until the next redraw, so their layout is locked at a supersampled
-// size on load and zoom stays a pure transform of it
+// only once the gesture settles, as what it shows may be drawn again on resize
 function applyPreviewTransform(): void {
   const container = ensureEl("burgPreviewObject");
   const frame = container.querySelector<HTMLIFrameElement>("iframe");
@@ -577,11 +576,10 @@ function applyPreviewTransform(): void {
   frame.style.top = "0";
   container.style.cursor = k > 1 ? "grab" : "default";
   clearTimeout(previewSettleTimer);
-  if (!previewLayoutLocked) previewSettleTimer = window.setTimeout(commitPreviewTransform, 200);
+  previewSettleTimer = window.setTimeout(commitPreviewTransform, 200);
 }
 
 function commitPreviewTransform(): void {
-  if (previewLayoutLocked) return;
   const frame = ensureEl("burgPreviewObject").querySelector<HTMLIFrameElement>("iframe");
   if (!frame) return;
   const { k, x, y } = previewTransform;
@@ -596,8 +594,7 @@ function commitPreviewTransform(): void {
 function resetPreviewZoom(): void {
   previewTransform = { ...PAN_ZOOM_IDENTITY };
   clearTimeout(previewSettleTimer);
-  if (previewLayoutLocked) applyPreviewTransform();
-  else commitPreviewTransform();
+  commitPreviewTransform();
   ensureEl("burgPreviewObject").style.cursor = "default";
 }
 
@@ -609,18 +606,12 @@ function previewPointFromEvent(event: MouseEvent): { x: number; y: number } {
 function onPreviewWheel(event: WheelEvent): void {
   event.preventDefault();
   const factor = Math.exp(-event.deltaY * (event.deltaMode === 1 ? 0.05 : event.deltaMode ? 1 : 0.002));
-  previewTransform = zoomAt(
-    previewTransform,
-    previewPointFromEvent(event),
-    factor,
-    getPreviewViewport(),
-    previewMaxZoom
-  );
+  previewTransform = zoomAt(previewTransform, previewPointFromEvent(event), factor, getPreviewViewport(), MAX_ZOOM);
   applyPreviewTransform();
 }
 
 function onPreviewDoubleClick(event: MouseEvent): void {
-  previewTransform = zoomAt(previewTransform, previewPointFromEvent(event), 2, getPreviewViewport(), previewMaxZoom);
+  previewTransform = zoomAt(previewTransform, previewPointFromEvent(event), 2, getPreviewViewport(), MAX_ZOOM);
   applyPreviewTransform();
 }
 
@@ -649,25 +640,8 @@ function onPreviewPointerDown(event: PointerEvent): void {
   container.addEventListener("pointercancel", up);
 }
 
-let glMaxTextureSize = 0;
-function getGlMaxTextureSize(): number {
-  if (!glMaxTextureSize) {
-    const gl = document.createElement("canvas").getContext("webgl");
-    glMaxTextureSize = gl ? (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) : 4096;
-  }
-  return glMaxTextureSize;
-}
-
-// half the reported limit: the generator's internal render textures pad past the raw canvas size
-function getPreviewTextureBudgetK(): number {
-  const { width, height } = getPreviewViewport();
-  const paneMax = Math.max(width, height, 1);
-  return getGlMaxTextureSize() / 2 / (devicePixelRatio * paneMax);
-}
-
 function updateBurgPreview(burg: Burg): void {
-  const preview = Burgs.getPreview(burg).preview;
-  if (!preview) {
+  if (!burg.link) {
     ensureEl("burgPreviewSection").style.display = "none";
     return;
   }
@@ -682,28 +656,17 @@ function updateBurgPreview(burg: Burg): void {
   frame.style.border = "none";
   frame.style.pointerEvents = "none";
   frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
-  frame.src = preview;
+  frame.src = burg.link;
   container.insertBefore(frame, null);
 
-  previewLayoutLocked = preview.includes("watabou.github.io");
-  if (previewLayoutLocked) {
-    const supersample = Math.max(1, Math.min(4, getPreviewTextureBudgetK()));
-    previewCommittedK = supersample;
-    frame.style.width = `${supersample * 100}%`;
-    frame.style.height = `${supersample * 100}%`;
-    previewMaxZoom = Math.min(MAX_ZOOM, supersample * 2.5);
-  } else {
-    previewCommittedK = 1;
-    previewMaxZoom = MAX_ZOOM;
-  }
+  previewCommittedK = 1;
   resetPreviewZoom();
 }
 
 function openBurgLink(): void {
   const id = getSelectedId();
   const burg = pack.burgs[id];
-  const link = Burgs.getPreview(burg).link;
-  if (link) openURL(link);
+  if (burg.link) openURL(burg.link);
 }
 
 function setCustomPreview(): void {
@@ -711,8 +674,8 @@ function setCustomPreview(): void {
   const burg = pack.burgs[id];
 
   prompt(
-    "Provide custom URL to the burg map. It can be a link to a generator or just an image. Leave empty to use the default map preview",
-    { default: Burgs.getPreview(burg).link || "", required: false },
+    "Provide a link to a map of your own for this burg: a page or just an image. Leave empty for none",
+    { default: burg.link || "", required: false },
     link => {
       if (link) burg.link = String(link);
       else delete burg.link;
@@ -730,7 +693,13 @@ function openEmblemEdit(): void {
 function zoomIntoBurg(): void {
   const id = getSelectedId();
   const burg = pack.burgs[id];
-  zoomTo(burg.x, burg.y, 8, 2000);
+  const radius = getCityRadius(getCityPeople(burg)) / getMetersInMapUnit();
+  zoomTo(burg.x, burg.y, Math.max((CITY_VIEW * Math.min(viewport.width, viewport.height)) / radius, 8), 2000);
+}
+
+function replanBurg(): void {
+  pack.burgs[getSelectedId()].MFCG = String(rand(1e9));
+  Layers.draw("cities");
 }
 
 let isCellsLayerForced = false; // the cells layer is turned on for the relocation mode

@@ -1,8 +1,8 @@
 import type { Layer } from "@/components/layers";
+import { seedOf } from "@/utils/noiseUtils";
 import { getMetersInMapUnit } from "@/utils/unitUtils";
 import { getLandCover, getLandShapes } from "./draw-landmass";
 import { type Countryside, WATER } from "./tiles/countryside";
-import { seedOf } from "./tiles/place-noise";
 import { getLevel } from "./tiles/tile-grid";
 import { LOCAL_LEVEL } from "./tiles/tile-painter";
 import type { Shape } from "./tiles/tile-worker";

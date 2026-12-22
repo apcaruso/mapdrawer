@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { CityOp } from "./city-painter";
 import type { CountryOp } from "./countryside";
 import type { Frame } from "./local-path";
 import { type Box, intersects } from "./path-geometry";
@@ -90,6 +91,10 @@ function createPainter(shapes: Record<string, Record<string, Box>>) {
       paintCountry: (_: Canvas2D, { country }: CountryOp, __: Box, { density }: Frame) => {
         log.push(`${country} at ${density}`);
         return country in shapes;
+      },
+      paintCity: (_: Canvas2D, { city, part }: CityOp, __: Box, { density }: Frame) => {
+        log.push(`${part} of ${city} at ${density}`);
+        return city in shapes;
       },
       getLine: (shape: string, box: Box, isDashed: boolean) => {
         const names = Object.keys(shapes[shape] ?? {}).filter(name => intersects(shapes[shape][name], box));

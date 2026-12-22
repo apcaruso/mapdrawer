@@ -23,9 +23,9 @@ vi.mock("@/renderers/tiles/tiles", () => ({
   }
 }));
 vi.mock("@/renderers/draw-landmass", () => ({
-  getFeatureShape: (feature: { i: number }) => {
-    mocks.read++;
-    return [`feature:${feature.i}`, `M${feature.i},0H9V9Z`];
+  getFeatureShapes: (features: { i: number }[]) => {
+    mocks.read += features.length;
+    return features.map(({ i }) => [`feature:${i}`, `M${i},0H9V9Z`]);
   }
 }));
 

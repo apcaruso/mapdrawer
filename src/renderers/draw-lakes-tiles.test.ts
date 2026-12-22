@@ -26,10 +26,11 @@ vi.mock("@/renderers/tiles/line-style", () => ({
 }));
 const square = (x: number, y: number, size: number) => `M${x},${y}h${size}v${size}h${-size}Z`;
 vi.mock("@/renderers/draw-landmass", () => ({
-  getFeatureShape: ({ i, vertices }: { i: number; vertices: number[] }) => {
-    const [[x, y], [right]] = [pack.vertices.p[vertices[0]], pack.vertices.p[vertices[1]]];
-    return [`feature:${i}`, square(x, y, right - x)];
-  },
+  getFeatureShapes: (features: { i: number; vertices: number[] }[]) =>
+    features.map(({ i, vertices }) => {
+      const [[x, y], [right]] = [pack.vertices.p[vertices[0]], pack.vertices.p[vertices[1]]];
+      return [`feature:${i}`, square(x, y, right - x)];
+    }),
   getLandShapes: () => [["feature:9", square(0, 0, 200)]],
   getWaterCover: (fill: string) => [{ fill }]
 }));

@@ -719,12 +719,22 @@ reflow. **Minimising element count is the single biggest rendering lever.**
     workers bend a coast at every halving, by the place and never by lot, so that the tiles agree and each level only
     adds what was too small before. All its bends stay within `BEND_REACH` of the path, and the path keeps clear of the
     burgs by the water (`leadAroundBurgs` in `coastline-generator.ts`): cities stay on land. A river goes from the
-    width it is drawn with to `Rivers.getRealWidth`, narrower where it passes a burg.
+    width it is drawn with to `Rivers.getRealWidth` (kilometers), narrower where it passes a burg.
+  - *The water comes to the city.* A cell is wider than a city, so a port may stand far from its coast. Up close the
+    coast and the river are pulled to within reach of the burgs built by them (`waterfronts.ts` tells which,
+    `tiles/waterfront.ts` how): a smooth shift that ends a few city widths away and starts at `LOCAL_LEVEL`, where the
+    bends of the shape do. What must know where the water is up close asks for the shape, not for the path.
   - *The land between is made up by its tiles.* Woods, fields, villages, lanes and the shade of the hills are kept
     nowhere: `tiles/countryside.ts` finds them for a tile from what the cells tell (`draw-countryside.ts`) and from
-    chance that hangs on the place alone (`place-noise.ts`). Neighbours and levels agree only as long as nothing
+    chance that hangs on the place alone (`noiseUtils.ts`). Neighbours and levels agree only as long as nothing
     there depends on the tile that asks. Such a surface has a first level (`SurfaceParams.from`), is painted after the
     map and shown in one go, and what can be seen through is thinned where tiles overlap (`thinEdges`).
+  - *A city is a plan made from its site.* `planCity` (`city-generator.ts`) is a pure function: from a `CitySite`
+    (people, features, seed, and the roads and shores around, in meters from the middle) to wards, houses, walls,
+    piers and bridges. `city-sites.ts` reads the site off the map in idle time, for the cities in view; the worker
+    makes the plan when a tile first shows it (`tiles/city-painter.ts`) and draws of it what is large enough to be
+    seen. Nothing of it is saved: the same site gives the same city, and an edit nearby lays it out again. The icon
+    fades as the plan comes in, by the size of the city (`--room` in `draw-burg-icons.ts`).
 - **A pan changes the page as seldom as it can.** Each change under `#viewbox` has the browser
   draw much of that layer again, whatever its size. So the per-view layers
   (`renderers/viewport/`) reach further ahead of a pan, along its way, and go back to their

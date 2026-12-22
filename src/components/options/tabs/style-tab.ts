@@ -42,6 +42,7 @@ const TEMPLATE = /* html */ `
     <option value="cells">Cells</option>
     <option value="coastline">Coastline</option>
     <option value="coordinates">Coordinates</option>
+    <option value="cities">Cities</option>
     <option value="countryside">Countryside</option>
     <option value="cults">Cultures</option>
     <option value="emblems">Emblems</option>

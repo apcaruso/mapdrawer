@@ -158,19 +158,19 @@ Burgs (settlements) data is stored as an array of objects with strict element or
 - `group`: `string` - Burg classification and rendering group. It is also the default Label Group for the Burg label
 - `label`: `Label` - optional Burg-label overrides. Burg labels use the Burg name, coordinates, and `burg.group` by default; `label.group` can override only the label group
 - `coa`: `object` - emblem object, data model is the same as in [Armoria](https://github.com/Azgaar/Armoria) and covered in [API documentation](https://github.com/Azgaar/armoria-api#readme). The only additional fields are optional `size`: `number`, `x`: `number` and `y`: `number` that controls the emblem position on the map (if it's not default). If emblem is loaded by user, then the value is `{ custom: true }` and cannot be displayed in Armoria
-- `MFCG`: `number` - burg seed in [Medieval Fantasy City Generator](https://watabou.github.io/city-generator) (MFCG). If not provided, seed is combined from map seed and burg id
-- `link`: `string` - custom link to burg in MFCG. `MFCG` seed is not used if link is provided
+- `MFCG`: `string` - seed of the city plan, see `city-generator.ts`. If not provided, the plan is laid out by the map seed and the burg id
+- `link`: `string` - link to a map of the burg provided by the user, shown in the Burg Editor
 - `capital`: `number` - `1` if burg is a capital, `0` if not (each state has only 1 capital)
 - `port`: `number` - if burg is not a port, then `0`, otherwise feature id of the water body the burg trades by. For coastal burgs this is the adjacent sea/lake; for burgs on a navigable river it is the water body the river ultimately drains into (the ocean, or a closed lake for endorheic basins), so river burgs join that body's sea-route network
 - `market`: `number` - id of the market this burg belongs to (`0` if none). Derived from `cells.market[burg.cell]` during market territory expansion
 - `production`: `object[]` - per-burg production/trade records from the last production run. Each record is one of: a local-bonus record `{good, units}`, a manufacture record `{good, units, recipe, cultureModifier?}`, or a deal reference `{dealId}` pointing into `pack.deals`. Used by the Production Overview and Production Chains UI
 - `product`: `number` - net product (gross sell revenue minus ingredient costs) from the last production run
 - `treasury`: `number` - accumulated cash balance, updated by ingredient purchases, post-tax sale revenue, and demand-fill purchases. The Burg Editor can also set it by hand; production is not recalculated to match
-- `citadel`: `number` - `1` if burg has a castle, `0` if not. Used for MFCG
-- `plaza`: `number` - `1` if burg has a marketplace, `0` if not. Used for MFCG
-- `shanty`: `number` - `1` if burg has a shanty town, `0` if not. Used for MFCG
-- `temple`: `number` - `1` if burg has a temple, `0` if not. Used for MFCG
-- `walls`: `number` - `1` if burg has walls, `0` if not. Used for MFCG
+- `citadel`: `number` - `1` if burg has a castle, `0` if not. Shown on the city plan
+- `plaza`: `number` - `1` if burg has a marketplace, `0` if not. Shown on the city plan
+- `shanty`: `number` - `1` if burg has a shanty town, `0` if not. Shown on the city plan
+- `temple`: `number` - `1` if burg has a temple, `0` if not. Shown on the city plan
+- `walls`: `number` - `1` if burg has walls, `0` if not. Shown on the city plan
 - `lock`: `boolean` - `true` if burg is locked (not affected by regeneration)
 - `removed`: `boolean` - `true` if burg is removed
 - `note`: `string` - optional. The user's note (legend) about the burg, as html. Removed with it

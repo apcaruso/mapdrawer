@@ -1,6 +1,6 @@
 import type { Layer } from "@/components/layers";
 import type { Feature } from "@/generators/features-generator";
-import { getFeatureShape } from "./draw-landmass";
+import { getFeatureShapes } from "./draw-landmass";
 import { getLineStyle } from "./tiles/line-style";
 import { type SurfaceParams, Tiles } from "./tiles/tiles";
 
@@ -29,6 +29,6 @@ function describeOutlines(group: Element): SurfaceParams | null {
   const features = (group.parentElement && getOutlined(group.parentElement).get(group.id)) || [];
   const line = features.length ? getLineStyle(group) : null;
   if (!line) return null;
-  const shapes = features.map(getFeatureShape);
+  const shapes = getFeatureShapes(features);
   return { group, shapes, ops: shapes.map(([shape]) => ({ shape, ...line })), hit: "stroke" };
 }

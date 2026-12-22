@@ -10,6 +10,7 @@ import type { Point } from "./voronoi";
 
 const ROUTES_SHARP_ANGLE = 135;
 const ROUTES_VERY_SHARP_ANGLE = 115;
+const BERTH = 0.25; // of the side of a cell a road gives to a corner by the water
 
 export const MIN_PASSABLE_SEA_TEMP = -4;
 const RIVER_TYPE_MODIFIER = 1.5;
@@ -920,7 +921,29 @@ class RoutesModule {
   /** exact at its points: a route meets the burgs it links, however close one looks */
   getPath({ group, points }: { group: string; points: number[][] }): string {
     const curve = this.ROUTE_CURVES[group] || this.ROUTE_CURVES.default;
-    return roundedLine(curve, 2)(points.map(p => [p[0], p[1]]))!;
+    const isOnLand = group !== "searoutes";
+    const way = points.flatMap((point, i): [number, number][] => {
+      const passage = isOnLand && i ? this.getPassage(points[i - 1], point) : null;
+      const place: [number, number] = [point[0], point[1]];
+      return passage ? [passage, place] : [place];
+    });
+    return roundedLine(curve, 2)(way)!;
+  }
+
+  /** the middle of the side a road by the water crosses, if the straight way passes too near to the wet end of it */
+  private getPassage([ax, ay, a]: number[], [bx, by, b]: number[]): [number, number] | null {
+    const { cells, vertices } = pack;
+    if (a === b || !isLand(a, pack) || !isLand(b, pack) || (cells.t[a] !== 1 && cells.t[b] !== 1)) return null;
+    const corners = cells.v[a]?.filter(vertex => cells.v[b]?.includes(vertex)) ?? [];
+    if (corners.length !== 2) return null;
+
+    const [[px, py], [qx, qy]] = corners.map(vertex => vertices.p[vertex]);
+    const across = (qx - px) * (by - ay) - (qy - py) * (bx - ax);
+    if (!across) return null;
+    const share = ((ax - px) * (by - ay) - (ay - py) * (bx - ax)) / across; // of the side, where the straight way is
+    const [isPWet, isQWet] = corners.map(vertex => vertices.c[vertex].some(cell => cells.h[cell] < 20));
+    if ((!isPWet || share >= BERTH) && (!isQWet || share <= 1 - BERTH)) return null;
+    return [(px + qx) / 2, (py + qy) / 2];
   }
 
   getLength(routeId: number): number {

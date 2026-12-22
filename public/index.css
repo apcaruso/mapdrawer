@@ -427,6 +427,11 @@ t,
   pointer-events: none;
 }
 
+/* the plan of a city takes the place of its icon as it grows, from 9 to 26 pixels: see getRoom */
+[data-held] #icons[data-planned] use {
+  opacity: calc(var(--hold) * var(--room) - 0.53);
+}
+
 #terrain {
   fill-rule: nonzero;
   cursor: pointer;
