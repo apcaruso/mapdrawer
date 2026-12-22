@@ -29,6 +29,18 @@ interface Drawn {
   color: string;
   alpha: number;
   points: [number, number][]; // on the map
+  area: number; // in square map units, holes left out
+}
+
+/** the area of rings, the ones that turn the other way taken off */
+function getArea(rings: [number, number][][]): number {
+  let area = 0;
+  for (const ring of rings)
+    for (const [index, [x, y]] of ring.entries()) {
+      const [nextX, nextY] = ring[(index + 1) % ring.length];
+      area += (x * nextY - nextX * y) / 2;
+    }
+  return Math.abs(area);
 }
 
 /** what is painted on a tile, by its place on the map */
@@ -44,11 +56,10 @@ function paint(country: Countryside, level: number, column: number, row: number,
   const drawn: Drawn[] = [];
   const pictures: Uint8ClampedArray[] = [];
   const write = (path: unknown, color: unknown, alpha: number) => {
-    const points = (path as { points: [number, number][] }).points.map(([x, y]): [number, number] => [
-      frame.x + x / density,
-      frame.y + y / density
-    ]);
-    if (points.length) drawn.push({ color: String(color), alpha, points });
+    const rings = (path as { rings: [number, number][][] }).rings.map(ring =>
+      ring.map(([x, y]): [number, number] => [frame.x + x / density, frame.y + y / density])
+    );
+    if (rings.length) drawn.push({ color: String(color), alpha, points: rings.flat(), area: getArea(rings) });
   };
   const canvas = {
     fillStyle: "",
@@ -56,13 +67,19 @@ function paint(country: Countryside, level: number, column: number, row: number,
     globalAlpha: 1,
     setLineDash: () => {},
     drawImage: () => {},
+    save: () => {},
+    restore: () => {},
+    translate: () => {},
+    clip: () => {},
     fill: (path: unknown) => write(path, canvas.fillStyle, canvas.globalAlpha),
     stroke: (path: unknown) => write(path, canvas.strokeStyle, canvas.globalAlpha)
   };
   const createPath = () => {
-    const points: [number, number][] = [];
-    const add = (x: number, y: number) => void points.push([x, y]);
-    return { points, moveTo: add, lineTo: add } as unknown as Path2D;
+    const rings: [number, number][][] = [];
+    const add = (x: number, y: number) => void rings[rings.length - 1].push([x, y]);
+    const moveTo = (x: number, y: number) => void rings.push([[x, y]]);
+    const quadraticCurveTo = (_x: number, _y: number, x: number, y: number) => add(x, y);
+    return { rings, moveTo, lineTo: add, quadraticCurveTo } as unknown as Path2D;
   };
   const createPicture = (pixels: Uint8ClampedArray<ArrayBuffer>) => {
     pictures.push(pixels);
@@ -122,16 +139,13 @@ describe("paintCountryside", () => {
   });
 
   it("covers more of the land with woods the more of them its cells have", () => {
-    const count = (share: number) =>
-      paint(
-        createCountry(() => [share, 0, 0.2]),
-        6,
-        at(6, 100),
-        at(6, 100)
-      ).getPoints(WOODS).length;
-    expect(count(0.3)).toBeGreaterThan(0);
-    expect(count(0.6)).toBeGreaterThan(count(0.3));
-    expect(count(1)).toBeGreaterThan(count(0.6));
+    const getShare = (woods: number) => {
+      const country = createCountry(() => [woods, 0, 0.2]);
+      return paint(country, 6, at(6, 100), at(6, 100)).drawn.find(({ color }) => color === WOODS)!.area / 8 ** 2;
+    };
+    expect(getShare(0.3)).toBeGreaterThan(0.05);
+    expect(getShare(0.6)).toBeGreaterThan(getShare(0.3) + 0.1);
+    expect(getShare(1)).toBeGreaterThan(getShare(0.6) + 0.1);
   });
 
   it("keeps the woods in place from one level to the next", () => {
@@ -145,6 +159,24 @@ describe("paintCountryside", () => {
     }
     expect(paint(country, 8, at(8, 85), at(8, 100)).getPoints(WOODS).length).toBeGreaterThan(0);
     expect(paint(country, 8, at(8, 125), at(8, 100)).getPoints(WOODS)).toEqual([]);
+  });
+
+  it("shows a wood as few smooth patches from afar, and tree by tree only from close by", () => {
+    const country = createCountry(() => [0.8, 0, 0.2]);
+    const countShapes = (level: number) =>
+      paint(country, level, at(level, 100), at(level, 100)).drawn.filter(({ color }) => color === WOODS).length;
+    expect(LEVELS.slice(0, 5).map(countShapes)).toEqual([1, 1, 1, 1, 1]);
+    expect(countShapes(13)).toBeGreaterThan(1);
+  });
+
+  it("starts faint, so that the map stays readable where the woods appear", () => {
+    const country = createCountry(() => [0.8, 0, 0.2]);
+    const [first, , later, last] = LEVELS.map(
+      level => paint(country, level, at(level, 100), at(level, 100)).drawn.find(({ color }) => color === WOODS)!.alpha
+    );
+    expect(first).toBeLessThan(0.3);
+    expect(later).toBeGreaterThan(first);
+    expect(last).toBeGreaterThan(0.7);
   });
 
   it("keeps woods, fields and houses clear of a burg, as far as its people need", () => {

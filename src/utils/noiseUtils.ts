@@ -48,11 +48,15 @@ export function getHills(seed: number, x: number, y: number): number {
   return top * (1 - ty) + bottom * ty;
 }
 
-/** the same with finer and finer detail, each of the wavelengths fainter than the one before; spread over 0 to 1 */
-export function getRoughNoise(seed: number, x: number, y: number, wavelengths: number[]): number {
+/**
+ * the same with finer and finer detail, each of the wavelengths fainter than the one before; spread over 0 to 1.
+ * Detail finer than asked for is left out: with it, a value only moves a little
+ */
+export function getRoughNoise(seed: number, x: number, y: number, wavelengths: number[], finest = 0): number {
   let [sum, total, weight] = [0, 0, 1];
   for (let i = 0; i < wavelengths.length; i++) {
-    sum += getNoise(seed + i, x / wavelengths[i], y / wavelengths[i]) * weight;
+    const isSeen = wavelengths[i] >= finest;
+    sum += (isSeen ? getNoise(seed + i, x / wavelengths[i], y / wavelengths[i]) : 0.5) * weight;
     total += weight;
     weight *= 0.6;
   }

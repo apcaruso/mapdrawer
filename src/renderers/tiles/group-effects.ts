@@ -10,8 +10,10 @@ interface Effects extends Pick<Sheet, "opacity" | "blend"> {
 
 const COVERS = { land: getLandCover, water: getWaterCover };
 
-// the masks the stylesheet gives, which it takes off again where tiles show the group
+// the masks the stylesheet gives, which it takes off again where tiles show the group, and the one of a layer that only
+// tiles show
 const STYLED: Record<string, keyof typeof COVERS> = {
+  countryside: "land",
   landmass: "land",
   rivers: "land",
   statesBody: "land",

@@ -46,6 +46,7 @@ test("each group filters what is in it before its mask cuts it, and before the g
 
 test("a mask that the stylesheet gives counts, the ones of attributes first", () => {
   expect(readEffects(createGroup("", "", "rivers"))?.ops).toEqual([LAND]);
+  expect(readEffects(createGroup("", "", "countryside"))?.ops).toEqual([LAND]); // no woods at sea
   expect(readEffects(createGroup('mask="url(#water)"', "", "rivers"))?.ops).toMatchObject([{ name: "water" }]);
 });
 

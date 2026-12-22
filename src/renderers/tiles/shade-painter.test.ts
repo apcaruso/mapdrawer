@@ -49,6 +49,17 @@ describe("getShade", () => {
     expect(sum(half) / sum(full)).toBeCloseTo(0.5, 1);
   });
 
+  it("has no edge where the ridges of rugged land begin", () => {
+    const heights = new Float32Array(COLUMNS * COLUMNS);
+    const rough = Uint8Array.from(heights, (_, i) => Math.max(0, (i % COLUMNS) - 60)); // from the middle on, slowly more
+    // far up close: a step a hundredth of a unit high would be a cliff between two points
+    const pixels = getShade({ ...field, heights, rough }, { x0: 100, y0: 40, gap: 0.002, width: 6000, height: 1 }, 1);
+    const solid = pixels.filter((_, i) => i % 4 === 3);
+    let steepest = 0;
+    for (let i = 1; i < solid.length; i++) steepest = Math.max(steepest, Math.abs(solid[i] - solid[i - 1]));
+    expect(steepest).toBeLessThan(8);
+  });
+
   it("shows nothing at sea", () => {
     const pixels = getShade(field, { ...points, x0: 10 }, 1);
     expect(pixels.every((value, i) => i % 4 !== 3 || value === 0)).toBe(true);

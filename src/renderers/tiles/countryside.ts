@@ -2,6 +2,7 @@
 // hills. None of it is kept anywhere. A tile finds it from what the cells tell of a place and from chance that hangs on
 // the place alone, so that all tiles agree; each level draws what has grown large enough to be seen, faint at first
 
+import { contours } from "d3";
 import { getHills, getNoise, getRoughNoise, mix, seedOf, toShare } from "@/utils/noiseUtils";
 import type { Frame } from "./local-path";
 import type { Box } from "./path-geometry";
@@ -67,12 +68,15 @@ export function getCountryChange(before: Countryside, after: Countryside): Box |
 }
 
 // all sizes from here on are in metres, all distances on a tile in pixels
-const TREE = 14; // between trees; seen from afar a clump of them stands for many, twice as wide at each level
-const CLUMP_PIXELS = 11;
+const TREE = 14; // between trees
+const TREE_PIXELS = 7; // from here on they are drawn one by one: from farther off a wood is one soft patch
+const LEAF_PIXELS = 4; // between the points the light on such a patch is worked out at
+const DENSEST = 0.92; // share of the land: no wood is without a clearing
+const EDGE_PIXELS = 6; // between the points the edge of woods and farmland is read off
 const WOOD_WAVES = [9000, 4200, 2000, 900, 400, 160];
 const FIELD_WAVES = [6000, 2500, 1000, 400];
 const FIELD = { length: 170, width: 105 };
-const FIELD_PIXELS = 8; // of a field at least: smaller ones are drawn as one
+const FIELD_PIXELS = 5; // of a field at least: from farther off all of them are one
 const [WARP, WARP_WAVE] = [550, 2600]; // how far and how often the rows of fields turn
 const VILLAGES = 4200; // between villages, where they are densest
 const HOUSE = 21; // between houses
@@ -141,6 +145,15 @@ interface Village {
 }
 
 type Sample = [woods: number, fields: number, height: number];
+
+/** a value at points all over a tile and a little around it, the same points for all tiles of a level */
+interface Grid {
+  values: Float64Array;
+  size: number; // points in a row
+  gap: number; // meters between them
+  x: number; // the first one
+  y: number;
+}
 
 /** What the cells tell of any place, smoothly from one to the next, and where people live. Places are in metres */
 class Land {
@@ -262,8 +275,8 @@ class CountryPainter {
   private readonly y0: number;
   private readonly x1: number;
   private readonly y1: number;
-  private readonly clump: number; // between the trees that are drawn, each for all around it
   private readonly settled: Village[]; // whose houses reach the tile
+  private readonly clearings: Village[]; // the ones that show: a smaller one is but a speck
   private isPainted = false;
 
   constructor(
@@ -278,7 +291,6 @@ class CountryPainter {
     this.land = getLand(country);
     this.scale = frame.density * meter;
     [this.x0, this.y0, this.x1, this.y1] = [box.x0 / meter, box.y0 / meter, box.x1 / meter, box.y1 / meter];
-    this.clump = TREE * 2 ** Math.max(0, Math.ceil(Math.log2(CLUMP_PIXELS / (TREE * this.scale))));
 
     const [x, y, half] = [(this.x0 + this.x1) / 2, (this.y0 + this.y1) / 2, (this.x1 - this.x0) / 2];
     const villages = this.listSquares(1).flatMap(([column, row]) => this.land.getVillage(column, row) ?? []);
@@ -286,7 +298,8 @@ class CountryPainter {
     this.settled = [
       ...this.land.getTowns(x, y, half * 1.5),
       ...villages.filter(({ seed }) => !isTown.has(seed))
-    ].filter(({ x, y, radius }) => this.isNear(x, y, radius * 1.2));
+    ].filter(({ x, y, radius }) => this.isNear(x, y, radius * 1.2 + (3 * EDGE_PIXELS) / this.scale));
+    this.clearings = this.settled.filter(({ radius }) => radius * 1.2 * this.scale >= EDGE_PIXELS);
   }
 
   paint(): boolean {
@@ -336,37 +349,61 @@ class CountryPainter {
     this.isPainted = true;
   }
 
-  /** whether a place belongs to a village or a burg: their edge is no circle */
-  private isSettled(x: number, y: number): boolean {
-    return this.settled.some(place => {
-      const [dx, dy] = [place.x - x, place.y - y];
-      const reach = place.radius * 1.2;
+  /** below 0 where a place belongs to a village or a burg: their edge is no circle */
+  private getClearance(x: number, y: number): number {
+    let clearance = Infinity;
+    for (const { x: placeX, y: placeY, radius, seed } of this.clearings) {
+      const [dx, dy, reach] = [placeX - x, placeY - y, radius * 1.2];
       const distance = dx * dx + dy * dy;
-      return distance < reach * reach && distance < (reach * (0.75 + 0.25 * getNoise(place.seed, x / 90, y / 90))) ** 2;
-    });
+      if (distance >= reach * reach) continue;
+      const edge = reach * (0.75 + 0.25 * getNoise(seed, x / 90, y / 90));
+      clearance = Math.min(clearance, Math.sqrt(distance) / edge - 1);
+    }
+    return clearance;
   }
 
-  /** whether a kind of land is there: where its share of the land is more than what chance asks for */
-  private isCovered(x: number, y: number, what: 0 | 1, waves: number[]): boolean {
-    const share = this.land.getShare(x, y, what);
-    if (share < 0.02) return false;
-    const seen = waves.filter((wave, index) => !index || wave > 2 * this.clump); // no detail finer than what is drawn
-    return getRoughNoise(this.country.seed + 21 + what * 20, x, y, seen) < share && !this.isSettled(x, y);
+  /** over 0 where a kind of land is: where its share of the land is more than what chance asks for */
+  private getCover(x: number, y: number, what: 0 | 1): number {
+    const share = Math.min(this.land.getShare(x, y, what), DENSEST);
+    if (share < 0.02) return -1;
+    const finest = (4 * EDGE_PIXELS) / this.scale; // no detail finer than what is drawn
+    const chance = getRoughNoise(this.country.seed + 21 + what * 20, x, y, what ? FIELD_WAVES : WOOD_WAVES, finest);
+    return chance < share ? Math.min(share - chance, this.getClearance(x, y)) : share - chance;
   }
 
-  private isWood = (x: number, y: number): boolean => this.isCovered(x, y, 0, WOOD_WAVES);
-  private isField = (x: number, y: number): boolean => this.isCovered(x, y, 1, FIELD_WAVES);
+  private getWoods = (x: number, y: number): number => this.getCover(x, y, 0);
+  private getFields = (x: number, y: number): number => this.getCover(x, y, 1);
 
-  /** places a clump apart all over the tile, each a little off */
-  private scatter(chance: number, see: (x: number, y: number, seed: number) => void): void {
-    const { clump, x0, y0, x1, y1 } = this;
-    for (let column = Math.floor(x0 / clump) - 1; column <= Math.floor(x1 / clump) + 1; column++) {
-      for (let row = Math.floor(y0 / clump) - 1; row <= Math.floor(y1 / clump) + 1; row++) {
-        const own = seedOf(this.country.seed + chance, column, row);
-        const [x, y] = [column + 0.15 + 0.7 * toShare(own), row + 0.15 + 0.7 * toShare(mix(own, 1))];
-        see(x * clump, y * clump, mix(own, 2));
+  private readGrid(pixels: number, getValue: (x: number, y: number) => number): Grid {
+    const gap = pixels / this.scale;
+    const [column, row] = [Math.floor(this.x0 / gap) - 2, Math.floor(this.y0 / gap) - 2];
+    const size = Math.ceil((this.x1 - this.x0) / gap) + 6;
+    const values = new Float64Array(size * size);
+    for (let j = 0; j < size; j++)
+      for (let i = 0; i < size; i++) values[j * size + i] = getValue((column + i) * gap, (row + j) * gap);
+    return { values, size, gap, x: column * gap, y: row * gap };
+  }
+
+  /** the land where a value is over 0, with smooth edges */
+  private traceLand(getValue: (x: number, y: number) => number): Path2D | null {
+    const { values, size, gap, x, y } = this.readGrid(EDGE_PIXELS, getValue);
+    if (!values.some(value => value > 0)) return null;
+    const path = this.tools.createPath();
+    const place = ([column, row]: number[]): [number, number] => [
+      this.toX(x + (column - 0.5) * gap),
+      this.toY(y + (row - 0.5) * gap)
+    ];
+    for (const ring of contours().size([size, size]).contour(Array.from(values), 0).coordinates.flat()) {
+      const points = ring.slice(1).map(place); // the last one is the first again
+      let [fromX, fromY] = points[points.length - 1];
+      path.moveTo((fromX + points[0][0]) / 2, (fromY + points[0][1]) / 2);
+      for (let i = 0; i < points.length; i++) {
+        [fromX, fromY] = points[i];
+        const [toX, toY] = points[(i + 1) % points.length];
+        path.quadraticCurveTo(fromX, fromY, (fromX + toX) / 2, (fromY + toY) / 2);
       }
     }
+    return path;
   }
 
   /** as round as a circle that small has to be: a path of thousands of true ones takes long to fill */
@@ -380,25 +417,19 @@ class CountryPainter {
   }
 
   private paintFields(): void {
-    const { op, scale, clump } = this;
-    const ground = this.tools.createPath();
-    let isAny = false;
-    this.scatter(1, (x, y) => {
-      if (!this.isField(x, y)) return;
-      this.addDisc(ground, this.toX(x), this.toY(y), clump * scale * 0.8);
-      isAny = true;
-    });
-    if (!isAny) return;
+    const { op, scale } = this;
+    const ground = this.traceLand(this.getFields);
+    if (!ground) return;
     const shown = fade(scale * 600, 5, 45);
     this.fill(ground, op.fields[0], 0.5 * shown);
+    const single = fade(FIELD.width * scale, FIELD_PIXELS, 2 * FIELD_PIXELS);
+    if (!single) return;
 
-    // seen from afar several fields are drawn as one, in the colour of the first of them
-    const merged = 2 ** Math.max(0, Math.ceil(Math.log2(FIELD_PIXELS / (FIELD.width * scale))));
-    const [length, width] = [FIELD.length * merged, FIELD.width * merged];
+    const { length, width } = FIELD;
     const tones = op.fields.map(() => this.tools.createPath());
     const [hedges, furrows, farms] = [this.tools.createPath(), this.tools.createPath(), this.tools.createPath()];
     const corners = new Map<number, [number, number]>();
-    const findCorner = (column: number, row: number) => this.getFieldCorner(column * merged, row * merged);
+    const findCorner = (column: number, row: number) => this.getFieldCorner(column, row);
     const getCorner = (column: number, row: number) => remember(corners, column, row, findCorner);
 
     for (let column = Math.floor((this.x0 - WARP) / length) - 1; column <= (this.x1 + WARP) / length; column++) {
@@ -407,16 +438,16 @@ class CountryPainter {
         const [c, d] = [getCorner(column + 1, row + 1), getCorner(column, row + 1)];
         const [x, y] = [(a[0] + b[0] + c[0] + d[0]) / 4, (a[1] + b[1] + c[1] + d[1]) / 4];
         if (!this.isNear(x, y, length)) continue;
-        const own = seedOf(this.country.seed + 4, column * merged, row * merged);
-        if (toShare(own) > 0.94 || !this.isField(x, y) || this.isWood(x, y)) continue;
+        const own = seedOf(this.country.seed + 4, column, row);
+        if (toShare(own) > 0.94 || this.getFields(x, y) <= 0 || this.getWoods(x, y) > 0) continue;
         const ring = [a, b, c, d].map(([x, y]): [number, number] => [this.toX(x), this.toY(y)]);
         for (const path of [tones[Math.floor(toShare(mix(own, 1)) * tones.length)], hedges]) addRing(path, ring);
         if (width * scale > 50) addFurrows(furrows, ring, mix(own, 2));
         if (toShare(mix(own, 3)) < 0.05) this.addHouse(farms, a[0], a[1], toShare(mix(own, 4)) * Math.PI, 1.2);
       }
     }
-    for (const [index, path] of tones.entries()) this.fill(path, op.fields[index], 0.75 * shown);
-    const isClose = fade(FIELD.width * scale, 14, 40);
+    for (const [index, path] of tones.entries()) this.fill(path, op.fields[index], 0.75 * single);
+    const isClose = fade(width * scale, 14, 40);
     if (isClose) this.stroke(hedges, op.woods, 0.4 * isClose, Math.max(1, 2.5 * scale));
     if (width * scale > 50) this.stroke(furrows, "#000", 0.08, Math.max(0.7, 1.5 * scale));
     if (HOUSE * scale > 6) this.fill(farms, op.roofs, 1);
@@ -434,24 +465,74 @@ class CountryPainter {
     ];
   }
 
+  /** a wood is a patch with the light on its crowns, and trees of all sizes once they are large enough */
   private paintWoods(): void {
-    const { tools, scale } = this;
-    const [rim, trees, light] = [tools.createPath(), tools.createPath(), tools.createPath()];
-    const size = this.clump * scale;
-    let isAny = false;
-    this.scatter(2, (x, y, own) => {
-      if (!this.isWood(x, y)) return;
-      const [px, py, radius] = [this.toX(x), this.toY(y), size * (0.56 + 0.26 * toShare(own))];
-      this.addDisc(rim, px + size * 0.06, py + size * 0.1, radius + 0.8);
-      this.addDisc(trees, px, py, radius);
-      if (toShare(mix(own, 1)) < 0.6) this.addDisc(light, px - radius * 0.25, py - radius * 0.3, radius * 0.5);
-      isAny = true;
-    });
-    if (!isAny) return;
+    const { canvas, scale, op } = this;
+    const patch = this.traceLand(this.getWoods);
+    if (!patch) return;
     const shown = fade(scale * 600, 5, 45);
-    this.fill(rim, "#000", 0.2 * shown);
-    this.fill(trees, this.op.woods, 0.3 + 0.7 * shown);
-    this.fill(light, "#fff", 0.09 * shown);
+    canvas.save();
+    canvas.translate(1.2, 1.8);
+    this.fill(patch, "#000", 0.16 * shown);
+    canvas.restore();
+    this.fill(patch, op.woods, 0.05 + 0.8 * shown); // faint at first: the map is about something else there
+
+    const single = fade(TREE * scale, TREE_PIXELS, 2 * TREE_PIXELS);
+    canvas.save();
+    canvas.clip(patch);
+    this.paintCrowns(shown * (1 - 0.6 * single));
+    canvas.restore();
+    if (TREE * scale >= TREE_PIXELS) this.paintTrees();
+  }
+
+  /** the light on a wood from above: it is as uneven as its trees, or as many of them as a few pixels are wide */
+  private paintCrowns(strength: number): void {
+    const { seed } = this.country;
+    const wave = 2 ** Math.ceil(Math.log2((3 * LEAF_PIXELS) / this.scale));
+    const grid = this.readGrid(
+      LEAF_PIXELS,
+      (x, y) => getHills(seed + 51, x / wave, y / wave) + 2.2 * getHills(seed + 52, x / wave / 5, y / wave / 5)
+    );
+    this.layLight(grid, wave / grid.gap / 3, [0.12 * strength, 0.24 * strength]);
+  }
+
+  private paintTrees(): void {
+    const { tools, scale } = this;
+    const { seed } = this.country;
+    const [shadows, light] = [tools.createPath(), tools.createPath()];
+    const tones = [0, 0.1, 0.2].map(dark => ({ dark, path: tools.createPath() }));
+    const size = TREE * scale;
+    for (let column = Math.floor(this.x0 / TREE) - 1; column <= Math.floor(this.x1 / TREE) + 1; column++) {
+      for (let row = Math.floor(this.y0 / TREE) - 1; row <= Math.floor(this.y1 / TREE) + 1; row++) {
+        const own = seedOf(seed + 2, column, row);
+        const [x, y] = [(column + toShare(own)) * TREE, (row + toShare(mix(own, 1))) * TREE];
+        if (this.getWoods(x, y) <= 0) continue;
+        const large = toShare(mix(own, 2));
+        const [px, py, radius] = [this.toX(x), this.toY(y), size * (0.26 + 0.44 * large * large)];
+        this.addCrown(shadows, px + size * 0.09, py + size * 0.14, radius, own);
+        this.addCrown(tones[Math.floor(toShare(mix(own, 3)) * tones.length)].path, px, py, radius, own);
+        this.addCrown(light, px - radius * 0.22, py - radius * 0.28, radius * 0.55, mix(own, 4));
+      }
+    }
+    const shown = 0.4 + 0.6 * fade(size, TREE_PIXELS, 2 * TREE_PIXELS);
+    this.fill(shadows, "#000", 0.22 * shown);
+    for (const { dark, path } of tones) {
+      this.fill(path, this.op.woods, shown);
+      this.fill(path, "#000", dark * shown);
+    }
+    this.fill(light, "#fff", 0.1 * shown);
+  }
+
+  /** round, with bulges */
+  private addCrown(path: Path2D, x: number, y: number, radius: number, own: number): void {
+    const sides = clamp(Math.round(radius * 1.2), 6, 28);
+    const [turn, bulge] = [toShare(mix(own, 7)) * 6, 0.06 + 0.1 * toShare(mix(own, 8))];
+    for (let i = 0; i < sides; i++) {
+      const angle = ((i + 0.5) / sides) * 2 * Math.PI;
+      const reach = radius * (1 + bulge * (Math.sin(3 * angle + turn) + Math.sin(5 * angle + 2 * turn)));
+      const [px, py] = [x + reach * Math.cos(angle), y + reach * Math.sin(angle)];
+      i ? path.lineTo(px, py) : path.moveTo(px, py);
+    } // not closed: a fill does without, and a browser takes long over it
   }
 
   private paintLanes(): void {
@@ -556,49 +637,48 @@ class CountryPainter {
     }
   }
 
-  /** the light comes from the upper left: a picture of a point every few pixels, laid over the tile */
+  /** the hills of the land, the higher the rougher */
   private paintShade(): void {
     const { scale, land } = this;
     const { seed, spacing, meter } = this.country;
-    const gap = SHADE_PIXELS / scale;
-    const [column, row] = [Math.floor(this.x0 / gap) - 1, Math.floor(this.y0 / gap) - 1];
-    const size = Math.ceil((this.x1 - this.x0) / gap) + 4;
     const spread = spacing / meter;
     const waves: number[] = [];
-    for (let wave = spread / 2; wave > 3 * gap && waves.length < 12; wave /= 2) waves.push(wave);
+    for (let wave = spread / 2; wave > (3 * SHADE_PIXELS) / scale && waves.length < 12; wave /= 2) waves.push(wave);
 
-    const heights = new Float64Array((size + 1) ** 2);
     let top = 0;
-    for (let j = 0; j <= size; j++) {
-      for (let i = 0; i <= size; i++) {
-        const [x, y] = [(column + i) * gap, (row + j) * gap];
-        const height = land.read(x, y)[2];
-        top = Math.max(top, height);
-        const rough = clamp((height - 0.08) * 2.2);
-        let ridges = 0;
-        for (let k = 0; rough && k < waves.length; k++) {
-          const [cos, sin] = [Math.cos(k) / waves[k], Math.sin(k) / waves[k]]; // each lies its own way
-          ridges += (0.5 - Math.abs(getHills(seed + 60 + k, x * cos - y * sin, x * sin + y * cos))) * waves[k];
-        }
-        heights[j * (size + 1) + i] = height * spread * 0.9 + ridges * rough * 0.5;
+    const grid = this.readGrid(SHADE_PIXELS, (x, y) => {
+      const height = land.read(x, y)[2];
+      top = Math.max(top, height);
+      const rough = clamp((height - 0.08) * 2.2);
+      let ridges = 0;
+      for (let k = 0; rough && k < waves.length; k++) {
+        const [cos, sin] = [Math.cos(k) / waves[k], Math.sin(k) / waves[k]]; // each lies its own way
+        ridges += (0.5 - Math.abs(getHills(seed + 60 + k, x * cos - y * sin, x * sin + y * cos))) * waves[k];
       }
-    }
+      return height * spread * 0.9 + ridges * rough * 0.5;
+    });
     if (top < 0.03) return;
+    const strength = fade(scale * 600, 5, 45) * this.op.shade;
+    this.layLight(grid, 0.9 / grid.gap, [0.4 * strength, 0.55 * strength]);
+  }
 
-    const pixels = new Uint8ClampedArray(size * size * 4);
-    for (let j = 0; j < size; j++) {
-      for (let i = 0; i < size; i++) {
-        const at = j * (size + 1) + i;
-        const rise = heights[at + 1] + heights[at + size + 1] - 2 * heights[at];
-        const light = clamp((rise / gap) * 0.9, -1, 1); // a slope that rises away from the light faces it
-        const pixel = (j * size + i) * 4;
-        pixels.fill(light > 0 ? 255 : 0, pixel, pixel + 3);
-        pixels[pixel + 3] = Math.abs(light) * 255 * (light > 0 ? 0.4 : 0.55) * this.op.shade;
+  /** the light comes from the upper left: a picture of a point every few pixels, laid over the tile */
+  private layLight({ values, size, gap, x, y }: Grid, steepness: number, [light, dark]: [number, number]): void {
+    const side = size - 1; // a slope takes the next point too
+    const pixels = new Uint8ClampedArray(side * side * 4);
+    for (let j = 0; j < side; j++) {
+      for (let i = 0; i < side; i++) {
+        const at = j * size + i;
+        const rise = values[at + 1] + values[at + size] - 2 * values[at];
+        const lit = clamp(rise * steepness, -1, 1); // a slope that rises away from the light faces it
+        const pixel = (j * side + i) * 4;
+        pixels.fill(lit > 0 ? 255 : 0, pixel, pixel + 3);
+        pixels[pixel + 3] = Math.abs(lit) * 255 * (lit > 0 ? light : dark);
       }
     }
-    this.canvas.globalAlpha = fade(scale * 600, 5, 45);
-    const [left, up, side] = [this.toX(column * gap), this.toY(row * gap), size * SHADE_PIXELS];
-    this.canvas.drawImage(this.tools.createPicture(pixels, size), left, up, side, side);
+    this.canvas.globalAlpha = 1;
+    const wide = side * gap * this.scale;
+    this.canvas.drawImage(this.tools.createPicture(pixels, side), this.toX(x), this.toY(y), wide, wide);
     this.isPainted = true;
   }
 }

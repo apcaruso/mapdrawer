@@ -38,6 +38,7 @@ export interface SurfaceParams {
   under?: Sheet[]; // sheets of their own, laid under the ops
   masked?: boolean; // the ops carry the mask of the group, or of its layer
   from?: number; // the first level that shows anything: nothing is painted before
+  getOpacity?: () => number; // beside the one of its style: what else the map shows may tell it
   hit?: "stroke" | "fill"; // the shapes stay in the group, unseen, for the pointer to find: by their outline or inside
   drawShapes?: (group: Element) => void; // the same picture as SVG shapes, for a file; not for shapes that stay
 }
@@ -378,7 +379,7 @@ function compose(): void {
     if (effects.ops.some(op => "mask" in op)) isMasked = true;
     for (const sheet of [...(params.under ?? []), { ops: params.ops }]) {
       if (!sheet.ops.length) continue;
-      const opacity = (sheet.opacity ?? 1) * effects.opacity;
+      const opacity = (sheet.opacity ?? 1) * effects.opacity * (params.getOpacity?.() ?? 1);
       const { blend = effects.blend, from = params.from } = sheet;
       next.push({ ops: [...sheet.ops, ...effects.ops], opacity, blend, from });
     }

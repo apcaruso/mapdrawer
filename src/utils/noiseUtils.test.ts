@@ -25,6 +25,14 @@ describe("place noise", () => {
     expect(mean(hills)).toBeCloseTo(0, 1);
   });
 
+  it("moves only a little when finer detail comes in", () => {
+    const waves = [40, 20, 10, 5, 2];
+    const moves = places.map(([x, y]) => Math.abs(getRoughNoise(3, x, y, waves, 8) - getRoughNoise(3, x, y, waves)));
+    expect(getRoughNoise(3, 1, 2, waves, 1)).toBe(getRoughNoise(3, 1, 2, waves));
+    expect(mean(moves)).toBeGreaterThan(0);
+    expect(mean(moves)).toBeLessThan(0.1);
+  });
+
   it("changes little from a place to the next one, across the lines of its grid too", () => {
     for (const noise of [getNoise, getHills]) {
       for (const [x, y] of [...places.slice(0, 200), [3, 3], [-1, 0]]) {

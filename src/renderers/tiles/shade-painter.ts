@@ -27,6 +27,7 @@ const LOCAL_PIXELS = 4; // the same up close, where the field itself is smooth
 const FINEST = 12; // pixels: the shortest waves of the land
 const FAINTER = 0.8; // each half as long as the one before
 const RUGGED = 0.45; // height of a ridge by its length, on the most rugged land
+const EVEN = 0.02; // ruggedness of land without ridges
 const ROUND = 0.004; // how blunt the ridges are
 const SUN_SHARE = 0.7; // of the light: the sun is in the upper left
 const SKY_SHARE = 0.15; // of what comes from the left, and from above
@@ -126,9 +127,9 @@ function readHeights(field: ReliefField, { x0, y0, gap, width, height }: Points)
         line[c + 1] * weights[k + 1] +
         line[c + 2] * weights[k + 2] +
         line[c + 3] * weights[k + 3];
-      const share = rugged[c + 1] + (rugged[c + 2] - rugged[c + 1]) * rights[i];
+      const share = rugged[c + 1] + (rugged[c + 2] - rugged[c + 1]) * rights[i] - EVEN; // from 0 on: a step would show
       let ridges = 0;
-      if (share > 0.02) {
+      if (share > 0) {
         const x = x0 + i * gap;
         for (let n = 0; n < waves.length; n += WAVE_NUMBERS) {
           const cos = waves[n + 1];

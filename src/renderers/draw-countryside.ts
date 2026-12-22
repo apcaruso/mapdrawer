@@ -1,4 +1,4 @@
-import type { Layer } from "@/components/layers";
+import { type Layer, Layers } from "@/components/layers";
 import { getCityPeople, getCitySize } from "@/generators/city-generator";
 import { seedOfText } from "@/utils/noiseUtils";
 import { getMetersInMapUnit } from "@/utils/unitUtils";
@@ -13,6 +13,8 @@ import { ViewportLayers, type ViewportRenderContext } from "./viewport/viewport-
 const SURFACE = "countryside";
 const TREES = ["acacia", "palm", "deciduous", "conifer"];
 const DENSEST = 150; // icons a biome covered with woods has, see its iconsDensity
+const AREAS = ["states", "provinces", "cultures", "religions"] as const;
+const UNDER_AREAS = 0.45; // opacity where the map shows areas: they are told by their colors
 const TREE_LINE = 65; // height from which woods grow thin
 
 const view = ViewportLayers.register({ id: SURFACE, render: showCountryside });
@@ -46,7 +48,9 @@ function describeCountryside(group: Element): SurfaceParams {
   const { woods, fields, lanes, roofs } = styles.countryside.options;
   const shade = isReliefShaded() ? 0 : styles.countryside.options.shade; // one light on the hills is enough
   const shapes: [string, Shape][] = [["country", readCountryside()]];
-  return { group, shapes, ops: [{ country: "country", woods, fields, lanes, roofs, shade }], from: LOCAL_LEVEL };
+  const ops = [{ country: "country", woods, fields, lanes, roofs, shade }];
+  const getOpacity = () => (AREAS.some(id => Layers.isOn(id)) ? UNDER_AREAS : 1);
+  return { group, shapes, ops, from: LOCAL_LEVEL, getOpacity };
 }
 
 /** how much of a biome is covered by trees, from 0 to 1 */

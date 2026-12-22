@@ -671,6 +671,7 @@ reflow. **Minimising element count is the single biggest rendering lever.**
   - *What the pointer finds stays in the group*, unseen (`hit`). The areas of states, provinces, cultures,
     religions and biomes stay too (`drawFillPaths` in `isoline-fills.ts`): editors read their outline, give one a
     stroke to point at it, which shows over the mosaic, and recolour or remove one in place, and the tiles follow.
+    The rect of the landmass is under all of them: a canvas gives `#viewbox`, where the tools listen, no clicks.
   - *An edit repaints only the tiles the changed outline or icons reach.* A shape that must follow the pointer at
     once (a river or route being edited) is left out of the tiles and shown over them (`data-shaped`) until the
     edit ends; a preview of an edit stays until the tiles show it (`Tiles.whenSettled`).
@@ -725,7 +726,9 @@ reflow. **Minimising element count is the single biggest rendering lever.**
   - *The land between is made up by its tiles.* Woods, fields, villages, lanes and the shade of the hills are kept
     nowhere: `tiles/countryside.ts` finds them for a tile from what the cells tell (`draw-countryside.ts`) and from
     chance that hangs on the place alone (`noiseUtils.ts`). Neighbours and levels agree only as long as nothing
-    there depends on the tile that asks. Such a surface has a first level (`SurfaceParams.from`).
+    there depends on the tile that asks. Such a surface has a first level (`SurfaceParams.from`). From afar a wood or
+    farmland is one patch with a smooth edge; trees and fields come in once each is large enough to be told apart,
+    never as larger ones that stand for many. Under the colors of areas all of it is faint (`getOpacity`).
   - *The hills are lit, not drawn.* In its `shaded` look the relief layer (`draw-relief.ts`) hands the land to
     `tiles/relief-worker.ts`, which lets the rivers of the map wear valleys into the heights of the cells
     (`tiles/relief-field.ts`): some 400 000 heights for the whole map, made once for a land and kept while the layer is
