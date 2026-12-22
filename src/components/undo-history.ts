@@ -36,7 +36,7 @@ const JSON_KEYS = [
 ] as const;
 
 // one value per entity, kept like a cell array: a step that only changes them does not copy the collection
-const FIELD_KEYS = ["burgs.port", "burgs.walls", "burgs.sketch"] as const;
+const FIELD_KEYS = ["burgs.port", "burgs.walls", "burgs.sketch", "burgs.MFCG"] as const;
 
 type CellKey = (typeof CELL_KEYS)[number];
 type JsonKey = (typeof JSON_KEYS)[number];
@@ -99,7 +99,7 @@ interface Column {
 function getColumn(key: ColumnKey): Column | null {
   if (isFieldKey(key)) {
     const burgs = pack.burgs as Partial<Burg>[];
-    const field = key.slice("burgs.".length) as "port" | "walls" | "sketch";
+    const field = key.slice("burgs.".length) as "port" | "walls" | "sketch" | "MFCG";
     const read = (burg: Partial<Burg>): Value => {
       const value = burg?.[field] ?? 0;
       return typeof value === "object" ? JSON.stringify(value) : value;
@@ -110,9 +110,10 @@ function getColumn(key: ColumnKey): Column | null {
       set: (index, value) => {
         const burg = burgs[index];
         if (!burg?.i) return;
-        if (field !== "sketch") burg[field] = Number(value);
-        else if (value) burg.sketch = JSON.parse(String(value));
-        else delete burg.sketch;
+        if (field === "port" || field === "walls") burg[field] = Number(value);
+        else if (!value) delete burg[field];
+        else if (field === "sketch") burg.sketch = JSON.parse(String(value));
+        else burg.MFCG = String(value);
       }
     };
   }

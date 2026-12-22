@@ -4,6 +4,7 @@ import { Layers } from "@/components/layers";
 import { Notes } from "@/components/notes";
 import { ToolManager } from "@/components/tools/tool-manager";
 import { clearMainTip, tip } from "@/components/tooltips";
+import { UndoHistory } from "@/components/undo-history";
 import { applyDefaultViewboxEvents } from "@/components/viewbox-events";
 import { Controllers } from "@/controllers";
 import { removeEmblem } from "@/renderers/draw-emblems";
@@ -220,7 +221,7 @@ function renderDialog(): void {
         <button id="burgSetPreviewLink" data-tip="Link a burg map of your own" class="icon-map-o"></button>
         <button id="burgLocate" data-tip="Zoom in on the city, down to its streets" class="icon-target"></button>
         <button id="burgDraw" data-tip="Draw the quarters, streets, walls and buildings of the city" class="icon-pencil"></button>
-        <button id="burgReplan" data-tip="Lay the city out in another way, around what is drawn" class="icon-arrows-cw"></button>
+        <button id="burgReplan" data-tip="Regenerate the city: lay it out in another way, around what is drawn by hand" class="icon-arrows-cw"></button>
         <button
           id="burgProductionOverview"
           data-tip="Show production overview for this burg"
@@ -697,7 +698,10 @@ async function drawCity(): Promise<void> {
 }
 
 function replanBurg(): void {
-  pack.burgs[getSelectedId()].MFCG = String(rand(1e9));
+  const burg = pack.burgs[getSelectedId()];
+  UndoHistory.record({ label: "Regenerate city", domains: ["burgs.MFCG"], layers: ["cities"] }, () => {
+    burg.MFCG = String(rand(1e9));
+  });
   Layers.draw("cities");
 }
 

@@ -40,7 +40,8 @@ export const getWaterCover = (fill: string): FillOp[] => [
 
 /**
  * The landmass is a plain rect shown through the land mask, or tiles of the same picture. The layer also owns the
- * shared feature geometry in defs: the coastline and lakes layers reference it, so it is drawn before both of them
+ * shared feature geometry in defs: the coastline and lakes layers reference it, so it is drawn before both of them.
+ * Its rect stays under the tiles: wherever nothing else is, it is what the pointer finds on the map
  */
 export function drawLandmass(layer: Layer): void {
   TIME && console.time("drawLandmass");
@@ -48,15 +49,15 @@ export function drawLandmass(layer: Layer): void {
 
   const group = layer.getEl();
   const cover = group.querySelector(":scope > rect");
-  if (Tiles.show("landmass", "landmass", () => describeLandmass(group))) cover?.remove();
-  else if (isRebuilt || !cover) drawCover(group);
+  Tiles.show("landmass", "landmass", () => describeLandmass(group));
+  if (isRebuilt || !cover) drawCover(group);
 
   TIME && console.timeEnd("drawLandmass");
 }
 
 function describeLandmass(group: Element): SurfaceParams {
   const fill = styles.landmass.attrs.fill ?? getComputedStyle(group).fill;
-  return { group, shapes: getLandShapes(), ops: [{ fill }], drawShapes: drawCover };
+  return { group, shapes: getLandShapes(), ops: [{ fill }], hit: "fill" };
 }
 
 function drawCover(group: Element): void {

@@ -197,6 +197,22 @@ describe("UndoHistory", () => {
     expect(burgs[1]).toEqual({ i: 1, name: "New", walls: 1, sketch: { radius: 90 } });
   });
 
+  it("brings back the lay of a city, and the one that comes with it by itself", () => {
+    const burgs = [0, { i: 1 }] as unknown as { i: number; MFCG?: string }[];
+    pack.burgs = burgs as unknown as typeof pack.burgs;
+    for (const lay of ["17", "42"]) {
+      UndoHistory.record({ label: "Regenerate city", domains: ["burgs.MFCG"], layers: [] }, () => {
+        burgs[1].MFCG = lay;
+      });
+    }
+    UndoHistory.undo();
+    expect(burgs[1].MFCG).toBe("17");
+    UndoHistory.undo();
+    expect(burgs[1]).toEqual({ i: 1 });
+    UndoHistory.redo();
+    expect(burgs[1].MFCG).toBe("17");
+  });
+
   it("starts over when a new map is generated or loaded", () => {
     paint();
     window.dispatchEvent(new Event("map:generated"));
