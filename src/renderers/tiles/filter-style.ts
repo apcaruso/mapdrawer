@@ -1,5 +1,5 @@
-// What the filter of a group does, read off the page: a drop shadow is one the tiles paint themselves
-import type { ShadowOp } from "./tile-painter";
+// What the filter of a group does, read off the page: the tiles paint it themselves, but for the ones made of noise
+import type { FilterOp, PaintOp, ShadowOp } from "./tile-painter";
 
 export type Shadow = ShadowOp["shadow"];
 
@@ -25,9 +25,8 @@ export function readShadow(filter: Element): Shadow | undefined {
   return Number.isFinite(dx + dy) ? { blur: deviation, dx, dy } : undefined;
 }
 
-/** The filter of a group: null without one, undefined for one that is not a filter of the page */
-export function getFilter(group: Element): Element | null | undefined {
-  // the attribute: a group whose tiles carry its filter computes to none
+/** The filter of the page a group names: null without one, undefined when it names something else */
+function getFilter(group: Element): Element | null | undefined {
   const filter = group.getAttribute("filter")?.trim();
   if (!filter || filter === "none") return (group as SVGElement).style?.filter ? undefined : null;
   const id = /^url\(\s*["']?#([^"')\s]+)["']?\s*\)$/.exec(filter)?.[1];
@@ -35,8 +34,49 @@ export function getFilter(group: Element): Element | null | undefined {
   return element?.localName === "filter" ? element : undefined;
 }
 
-/** Null for a group without a filter, undefined for a filter the tiles cannot paint */
-export function getShadow(group: Element): Shadow | null | undefined {
+/** The one step of a filter that blurs or recolours what it filters, and nothing else */
+function readStep(filter: Element): FilterOp["filter"] | undefined {
+  const [step] = Array.from(filter.children);
+  const from = step?.getAttribute("in") ?? "SourceGraphic";
+  if (filter.children.length !== 1 || from !== "SourceGraphic") return undefined;
+  if (step.localName === "feGaussianBlur") {
+    const blur = toNumber(step, "stdDeviation");
+    return blur >= 0 ? { blur } : undefined;
+  }
+  if (step.localName !== "feColorMatrix" || (step.getAttribute("type") ?? "matrix") !== "matrix") return undefined;
+  const matrix = (step.getAttribute("values") ?? "")
+    .trim()
+    .split(/[\s,]+/)
+    .map(Number);
+  const isOfColours = matrix.length === 20 && [3, 4, 8, 9, 13, 14].every(at => matrix[at] === 0);
+  return isOfColours && matrix.slice(15).join() === "0,0,0,1,0" ? { matrix } : undefined;
+}
+
+const FUNCTION = /([a-z-]+)\(([^()]*)\)/g;
+
+/** Filter functions: the lengths of a blur are in the units of the map, the others know none */
+function readFunctions(text: string): FilterOp["filter"] | undefined {
+  const functions = Array.from(text.matchAll(FUNCTION));
+  if (!functions.length || text.replace(FUNCTION, "").trim()) return undefined;
+  const others: string[] = [];
+  let blur = 0;
+  for (const [whole, name, value] of functions) {
+    if (name === "url" || name === "drop-shadow") return undefined;
+    if (name === "blur") blur = Number.parseFloat(value) || 0;
+    else others.push(whole);
+  }
+  return { ...(blur && { blur }), ...(others.length && { css: others.join(" ") }) };
+}
+
+/** What a filter does as something to paint, undefined for one the tiles cannot paint */
+export function readFilter(group: Element): PaintOp[] | undefined {
+  const text = (group.getAttribute("filter") || (group as SVGElement).style?.filter || "none").trim();
+  if (text === "none") return [];
+  const functions = readFunctions(text);
+  if (functions) return [{ filter: functions }];
   const filter = getFilter(group);
-  return filter ? readShadow(filter) : filter;
+  const shadow = filter && readShadow(filter);
+  if (shadow) return [{ shadow }];
+  const step = filter && readStep(filter);
+  return step ? [{ filter: step }] : undefined;
 }

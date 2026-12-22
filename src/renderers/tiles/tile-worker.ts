@@ -1,4 +1,4 @@
-// A worker of the tile engine: it keeps the shapes and surfaces it is sent and paints the tiles it is asked for
+// A worker of the tile engine: it keeps the shapes and sheets it is sent and paints the tiles it is asked for
 import { type City, type CityOp, isCity, paintCity as paintPlan } from "./city-painter";
 import { type CountryOp, type Countryside, isCountryside, paintCountryside } from "./countryside";
 import { type IconList, isIconList } from "./icon-list";
@@ -16,15 +16,7 @@ import {
 import { type Box, getLineIn, getRings, getTrack, intersects, pad, type Ring, type Track } from "./path-geometry";
 import type { Drawing } from "./symbol-drawing";
 import type { MapSize, Tile } from "./tile-grid";
-import {
-  type Canvas2D,
-  type IconOp,
-  type Outline,
-  type PaintOp,
-  paintTile,
-  TILE_PIXELS,
-  thinEdges
-} from "./tile-painter";
+import { type Canvas2D, type IconOp, type Outline, paintSheets, type Sheet, TILE_PIXELS } from "./tile-painter";
 import { FARTHEST } from "./waterfront";
 
 /** what an op names: an outline as path data, one with more to it up close, icons at their places, or the land itself */
@@ -33,12 +25,12 @@ export type Shape = string | NaturalShape | IconList | Countryside | City;
 export type TileMessage =
   | { type: "shapes"; shapes: [id: string, shape: Shape | null][] } // null: the shape is gone
   | { type: "symbols"; symbols: [id: string, drawing: Drawing][] }
-  | { type: "surface"; id: string; ops: PaintOp[] | null }
-  | { type: "paint"; job: number; surface: string; tile: Tile; map: MapSize; hold: number };
+  | { type: "sheets"; sheets: Sheet[] }
+  | { type: "paint"; job: number; tile: Tile; map: MapSize; hold: number; scale: number }; // see shrink
 
 export interface TileReply {
   job: number;
-  url: string | null; // of the image, made here: making it costs the page a pause. null: the tile is empty
+  picture: ImageBitmap | null; // null: the tile is empty
   error?: string;
 }
 
@@ -56,7 +48,8 @@ interface KnownShape {
 
 const shapes = new Map<string, KnownShape>();
 const symbols = new Map<string, Drawing>();
-const surfaces = new Map<string, PaintOp[]>();
+const images = new Map<string, ImageBitmap | undefined>(); // by address, undefined for one that cannot be loaded
+let sheets: Sheet[] = [];
 
 /** the outlines of a shape, made when a tile first needs them. A path that cannot be split is one outline everywhere */
 function getOutlines(id: string): RingOutline[] {
@@ -123,11 +116,36 @@ const getLocalLine = (id: string, box: Box, frame: Frame, dash: number[]): Path2
     return traceDashes(track, outline.starts, dash, box, frame, path);
   });
 
-// painted on the processor: the graphics card is left to the page, and the pixels are read back to make the image
-const createCanvas = (size: number): Canvas2D =>
+// painted on the processor: the graphics card is left to the page
+const newCanvas = (size: number): OffscreenCanvasRenderingContext2D =>
   new OffscreenCanvas(size, size).getContext("2d", { willReadFrequently: true })!;
 
-const icons = createIconPainter({ getDrawing: id => symbols.get(id), createPath: d => new Path2D(d), createCanvas });
+const spare = new Map<number, OffscreenCanvasRenderingContext2D[]>(); // by size: a tile takes several, each a megabyte
+let used: OffscreenCanvasRenderingContext2D[] = [];
+const KEPT = 6;
+
+function takeCanvas(size: number): Canvas2D {
+  const canvas = spare.get(size)?.pop() ?? newCanvas(size);
+  used.push(canvas);
+  return canvas;
+}
+
+function giveCanvasesBack(): void {
+  for (const canvas of used) {
+    const { width } = canvas.canvas;
+    const kept = spare.get(width) ?? [];
+    if (kept.length >= KEPT || width > 2 * TILE_PIXELS) continue;
+    canvas.reset();
+    spare.set(width, [...kept, canvas]);
+  }
+  used = [];
+}
+
+const icons = createIconPainter({
+  getDrawing: id => symbols.get(id),
+  createPath: d => new Path2D(d),
+  createCanvas: newCanvas
+});
 
 function paintIcons(canvas: Canvas2D, { icons: id, hold }: IconOp, box: Box, density: number, frame?: Frame): boolean {
   const list = shapes.get(id)?.d;
@@ -157,19 +175,31 @@ const painter = {
   getLine,
   getLocalArea,
   getLocalLine,
+  getImage: (address: string) => images.get(address),
   paintIcons,
   paintCountry,
   paintCity,
   createPath,
-  createCanvas
+  createCanvas: takeCanvas
 };
 
-async function paint(surface: string, tile: Tile, map: MapSize, hold: number): Promise<string | null> {
-  const ops = surfaces.get(surface) ?? [];
-  const painted = paintTile(ops, tile, map, painter, hold);
-  if (!painted) return null;
-  if (ops.some(op => "country" in op || "city" in op)) thinEdges(painted, TILE_PIXELS);
-  return URL.createObjectURL(await (painted.canvas as OffscreenCanvas).convertToBlob({ type: "image/png" }));
+async function loadImages(): Promise<void> {
+  const addresses = sheets.flatMap(({ ops }) => ops.flatMap(op => ("image" in op ? op.image : [])));
+  for (const address of addresses) {
+    if (images.has(address)) continue;
+    const load = async () => createImageBitmap(await (await fetch(address)).blob());
+    images.set(address, await load().catch(() => undefined));
+  }
+}
+
+async function paint({ tile, map, hold, scale }: Extract<TileMessage, { type: "paint" }>): Promise<ImageBitmap | null> {
+  await loadImages();
+  try {
+    const painted = paintSheets(sheets, tile, map, painter, hold, scale);
+    return painted && (painted.canvas as OffscreenCanvas).transferToImageBitmap();
+  } finally {
+    giveCanvasesBack();
+  }
 }
 
 addEventListener("message", async ({ data }: MessageEvent<TileMessage>) => {
@@ -180,15 +210,14 @@ addEventListener("message", async ({ data }: MessageEvent<TileMessage>) => {
       symbols.set(id, drawing);
       icons.forget(id);
     }
-  } else if (data.type === "surface") {
-    data.ops ? surfaces.set(data.id, data.ops) : surfaces.delete(data.id);
-  } else {
-    const reply: TileReply = { job: data.job, url: null };
+  } else if (data.type === "sheets") sheets = data.sheets;
+  else {
+    const reply: TileReply = { job: data.job, picture: null };
     try {
-      reply.url = await paint(data.surface, data.tile, data.map, data.hold);
+      reply.picture = await paint(data);
     } catch (error) {
       reply.error = String(error);
     }
-    postMessage(reply);
+    postMessage(reply, { transfer: reply.picture ? [reply.picture] : [] });
   }
 });

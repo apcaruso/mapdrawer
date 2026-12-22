@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
-import { getFilter, getShadow, readShadow } from "./filter-style";
+import { readFilter, readShadow } from "./filter-style";
 
 const SVG = "http://www.w3.org/2000/svg";
 
@@ -37,36 +37,40 @@ describe("readShadow", () => {
   });
 });
 
-describe("getShadow", () => {
-  const group = (filter: string | null): Element => {
+describe("readFilter", () => {
+  const read = (filter: string | null) => {
     const element = document.createElementNS(SVG, "g");
     if (filter !== null) element.setAttribute("filter", filter);
     document.body.append(element);
-    return element;
+    return readFilter(element);
   };
 
-  it("is null for a group with no filter", () => {
-    expect(getShadow(group(null))).toBeNull();
-    expect(getShadow(group("none"))).toBeNull();
+  it("is nothing to paint for a group with no filter", () => {
+    expect(read(null)).toEqual([]);
+    expect(read("none")).toEqual([]);
   });
 
   it("reads the filter the group names", () => {
     addFilter("dropShadow05", BLUR + OFFSET + MERGE);
-    expect(getShadow(group("url(#dropShadow05)"))).toEqual({ blur: 0.5, dx: 0.5, dy: 0.7 });
-    expect(getShadow(group('url("#dropShadow05")'))).toEqual({ blur: 0.5, dx: 0.5, dy: 0.7 });
+    addFilter("blur3", '<feGaussianBlur stdDeviation="3" />');
+    const sepia = [0.4, 0.8, 0.2, 0, 0, 0.3, 0.7, 0.2, 0, 0, 0.3, 0.5, 0.1, 0, 0, 0, 0, 0, 1, 0];
+    addFilter("sepia", `<feColorMatrix values="${sepia.join(" ")}" />`);
+    expect(read("url(#dropShadow05)")).toEqual([{ shadow: { blur: 0.5, dx: 0.5, dy: 0.7 } }]);
+    expect(read('url("#blur3")')).toEqual([{ filter: { blur: 3 } }]);
+    expect(read("url(#sepia)")).toEqual([{ filter: { matrix: sepia } }]);
+  });
+
+  it("reads filter functions, the length of a blur aside", () => {
+    expect(read("blur(5px)")).toEqual([{ filter: { blur: 5 } }]);
+    expect(read("sepia(0.5) blur(2px) contrast(1.2)")).toEqual([
+      { filter: { blur: 2, css: "sepia(0.5) contrast(1.2)" } }
+    ]);
   });
 
   it("gives up on a filter it cannot find or paint", () => {
     addFilter("splotch", "<feTurbulence />");
-    expect(getShadow(group("url(#splotch)"))).toBeUndefined();
-    expect(getShadow(group("url(#gone)"))).toBeUndefined();
-    expect(getShadow(group("blur(5px)"))).toBeUndefined();
-  });
-
-  it("finds the filter of the page a group names, whatever it does", () => {
-    const splotch = addFilter("splotch", "<feTurbulence />");
-    expect(getFilter(group("url(#splotch)"))).toBe(splotch);
-    expect(getFilter(group(null))).toBeNull();
-    expect(getFilter(group("url(#gone)"))).toBeUndefined();
+    addFilter("fading", '<feColorMatrix values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 0.5 0" />');
+    for (const filter of ["url(#splotch)", "url(#fading)", "url(#gone)", "drop-shadow(1px 1px)"])
+      expect(read(filter)).toBeUndefined();
   });
 });

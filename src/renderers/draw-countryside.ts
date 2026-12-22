@@ -2,7 +2,6 @@ import type { Layer } from "@/components/layers";
 import { getCityPeople, getCitySize } from "@/generators/city-generator";
 import { seedOf } from "@/utils/noiseUtils";
 import { getMetersInMapUnit } from "@/utils/unitUtils";
-import { getLandCover, getLandShapes } from "./draw-landmass";
 import { type Countryside, WATER } from "./tiles/countryside";
 import { getLevel } from "./tiles/tile-grid";
 import { LOCAL_LEVEL } from "./tiles/tile-painter";
@@ -44,14 +43,8 @@ function showCountryside({ bounds, root }: ViewportRenderContext): void {
 
 function describeCountryside(group: Element): SurfaceParams {
   const { woods, fields, lanes, roofs, shade } = styles.countryside.options;
-  const shapes: [string, Shape][] = [["country", readCountryside()], ...getLandShapes()];
-  return {
-    group,
-    shapes,
-    ops: [{ country: "country", woods, fields, lanes, roofs, shade }, { mask: getLandCover("#000") }],
-    masked: true,
-    from: LOCAL_LEVEL
-  };
+  const shapes: [string, Shape][] = [["country", readCountryside()]];
+  return { group, shapes, ops: [{ country: "country", woods, fields, lanes, roofs, shade }], from: LOCAL_LEVEL };
 }
 
 /** how much of a biome is covered by trees, from 0 to 1 */

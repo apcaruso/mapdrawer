@@ -654,36 +654,32 @@ reflow. **Minimising element count is the single biggest rendering lever.**
   change actually touches, through `Layers.draw(...)`.
 - **Round coordinates** (`rn`) in path data — shorter strings parse and paint faster and
   shrink saved SVG.
-- **Big shapes as tiles.** A layer of large fills, long lines or many icons (sea, land, heights,
-  coastline, borders, relief, rivers, routes, states, provinces, cultures, religions, biomes, lakes,
-  ice) hands them to `Tiles.show`
-  (`renderers/tiles/`): workers paint them as images, a level per zoom, shown inside the layer's own
-  group, so order and opacity stay as they are. A mask or a drop shadow that the group draws on every
-  frame is painted into its tiles instead (`masked`, `filtered` with `getShadow`), and CSS takes it
-  off the group meanwhile; any other filter stays on the group and works on the tiles, or keeps the
-  layer as shapes where the two would not look alike. Neighbouring groups of a layer with nothing
-  drawn between them and no effect of their own share one set of tiles (`share`): it lies in the
-  least faint of them, with the others painted fainter by as much, so the `.tiles` of a group may
-  show its neighbours too, or lie in one of them. The renderer still owns the shapes — it describes them as outlines with fills
-  or lines, or as a list of icons with the drawings of their symbols (`readSymbol`), and draws
-  them as SVG itself whenever `show` returns false (tiles off, a style or a symbol tiles cannot
-  paint, the heightmap editor) and for files. An edit repaints only the tiles the changed outline
-  or icons reach. A layer the pointer must find (`hit`) keeps its shapes in the group, unseen,
-  under the tiles: remove and add them with `:scope >` selectors so the tiles stay, and list
-  the groups of a layer the same way, as the tiles sit in a `g` of their own. The areas of states,
-  provinces, cultures, religions and biomes stay in their group too, drawn with no fill
-  (`drawFillPaths` in `isoline-fills.ts`): editors read their outline, give one a stroke to point at
-  it, which shows over the tiles, and recolour or remove one in place, and the tiles follow. Fills
-  that lie side by side are painted `joined`, half a pixel past their outline: smoothed as they
-  are, the layer under them would show between them otherwise. A shape that must follow the pointer
-  at once (a river or route being edited) is left out of the tiles and shown over them
-  (`data-shaped`) until the edit ends; a preview of an edit stays until the tiles show it
-  (`Tiles.whenSettled`). Neighbouring tiles overlap by a pixel, so what a tile paints must be
-  solid: paint a see-through area at full strength in a group of its own and give the group the
-  opacity, as the shade of the coastal bands does (`tileBands` in `draw-coastal-bands.ts`). A mask
-  drawn with strokes becomes fills and lines that cut (`cut`), as for the waves and the bands. A cut
-  goes through all that is painted before it: paint what is cut first and what lies below it after,
-  `under` it, as the lakes do with their ripples.
+- **The map is one mosaic.** The layers of large fills, long lines and many icons (`TILED_LAYERS`) are not
+  drawn by the page: their renderers describe them to `Tiles.show` (`renderers/tiles/`), workers paint all of
+  them together into one set of tiles, a level per zoom, and `#mapScreen`, a canvas under `#map`, shows the
+  tiles in view on every frame (`map-screen.ts`: WebGL, or a plain canvas where there is no graphics card). A
+  frame of a pan or a zoom so costs some forty textured squares, whatever the map holds. A layer added to the
+  mosaic adds nothing to a frame; a layer left to the page does.
+  - *A layer is a sheet.* Its group stays in the page and says how the sheet is laid: its order, and the
+    opacity, blend, mask and filter of the group and the ones around it (`readEffects` in `group-effects.ts`).
+    A group whose style cannot be painted (a filter made of noise, a hatching) is drawn as shapes instead: the
+    description returns the group itself. The mosaic is under the page, so when such a layer is a part of the
+    ground (sea, land, heights, biomes) all that lies over it is drawn as shapes, too.
+  - *The renderer still owns the shapes.* It describes them as outlines with fills or lines, or as a list of
+    icons with the drawings of their symbols (`readSymbol`), and draws them as SVG itself whenever `show`
+    returns false (tiles off, the heightmap editor) and for files.
+  - *What the pointer finds stays in the group*, unseen (`hit`). The areas of states, provinces, cultures,
+    religions and biomes stay too (`drawFillPaths` in `isoline-fills.ts`): editors read their outline, give one a
+    stroke to point at it, which shows over the mosaic, and recolour or remove one in place, and the tiles follow.
+  - *An edit repaints only the tiles the changed outline or icons reach.* A shape that must follow the pointer at
+    once (a river or route being edited) is left out of the tiles and shown over them (`data-shaped`) until the
+    edit ends; a preview of an edit stays until the tiles show it (`Tiles.whenSettled`).
+  - *Paint in order.* Fills that lie side by side are painted `joined`, half a pixel past their outline: smoothed
+    as they are, the layer under them would show between them. A mask drawn with strokes becomes fills and lines
+    that cut (`cut`), as for the waves and the bands. A cut goes through all that its sheet has painted before
+    it: paint what is cut first and what lies below it after, `under` it, as the lakes do with their ripples, or
+    give what is as faint as a whole a sheet of its own (`under` in `SurfaceParams`), as the shade of the
+    coastal bands has.
 - **A zoom in flight draws nothing** (`components/zoom.ts`, option `performance.zoom`). `#mapPan`, a
   group made around `#viewbox` at run time to move it, is a compositor layer, so a pan draws nothing; a zoom scales the whole `#map` by a CSS transform, as a
   picture of the view it was last drawn for, and the map is drawn once on landing. Whatever would
@@ -727,8 +723,7 @@ reflow. **Minimising element count is the single biggest rendering lever.**
   - *The land between is made up by its tiles.* Woods, fields, villages, lanes and the shade of the hills are kept
     nowhere: `tiles/countryside.ts` finds them for a tile from what the cells tell (`draw-countryside.ts`) and from
     chance that hangs on the place alone (`noiseUtils.ts`). Neighbours and levels agree only as long as nothing
-    there depends on the tile that asks. Such a surface has a first level (`SurfaceParams.from`), is painted after the
-    map and shown in one go, and what can be seen through is thinned where tiles overlap (`thinEdges`).
+    there depends on the tile that asks. Such a surface has a first level (`SurfaceParams.from`).
   - *A city is a plan made from its site.* `planCity` (`city-generator.ts`) is a pure function: from a `CitySite`
     (people, features, seed, and the roads and shores around, in meters from the middle) to wards, houses, walls,
     piers and bridges. `city-sites.ts` reads the site off the map in idle time, for the cities in view; the worker
@@ -748,15 +743,13 @@ reflow. **Minimising element count is the single biggest rendering lever.**
 - **A reconcile touches only what comes or goes.** An element that stays keeps its element: one
   written again is drawn again (`syncChildren` in `nodeUtils.ts`, for burg icons and markers). And a
   group with a mask or a filter is drawn again whole when a child comes or goes, as its box changes:
-  such a layer goes to tiles, which carry the mask.
+  such a layer goes to the mosaic, which carries the mask.
 - **Few changes in a frame, none far from the rest.** Chromium keeps at most 256 boxes to draw
   again for a layer of its own in one frame: past that it draws again all they span, the view. And
   content far from the rest of its layer becomes a layer of its own, as does all that lies over it.
-  So the tiles hide a level under another by complete boxes of tiles, with no clip (`getCover`,
-  `getSeen`), and each group of tiles starts and ends with an unseen `rect.tiles` as large as the
-  tile grid. A group whose children come and go by the hundred is a layer of its own, where a
-  redraw is cheap: the burg icons, hinted in the stylesheet and held together by `Tiles.anchor`.
-  Under an opacity or a filter each far element of a group is a layer too, put together on every
+  A group whose children come and go by the hundred is a layer of its own, where a redraw is cheap: the
+  burg icons, hinted in the stylesheet and held together by `Tiles.anchor`, an unseen first element as large
+  as the map. Under an opacity or a filter each far element of a group is a layer too, put together on every
   frame: a group that a style may give one needs the anchor then, and only then (`draw-markers.ts`).
 
 ## Controllers (listeners & cleanup)

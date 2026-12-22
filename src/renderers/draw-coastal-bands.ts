@@ -15,7 +15,6 @@ function bandRadius(bands: CoastalBands, index: number): number {
   return bands.spacing * (index + 0.15 * index * (index - 1));
 }
 
-/** the tiles of the group stay: they show the bands until the new ones are painted */
 export function removeCoastalBands(): void {
   for (const rect of ensureEl("oceanBands").querySelectorAll(":scope > rect")) rect.remove();
   for (const id of ["coastal-bands-mask", "coastal-bands-lines", "coastal-bands-shade"]) {
@@ -23,11 +22,7 @@ export function removeCoastalBands(): void {
   }
 }
 
-/** the tiles of the bands, and the groups made for the ones of the shade */
-export function hideBands(): void {
-  removeShadeGroups(ensureEl("oceanBands"));
-  Tiles.hide("oceanBands");
-}
+export const hideBands = (): void => Tiles.hide("oceanBands");
 
 export function drawCoastalBands(): void {
   removeCoastalBands();
@@ -85,26 +80,12 @@ export function drawCoastalBands(): void {
     `${rect} data-band="shade" fill="${bands.shore}" fill-opacity="${bands.shade}" mask="url(#coastal-bands-shade)" />` +
       `${rect} fill="${bands.color}" mask="url(#coastal-bands-lines)" />`
   );
-  tileBands(group, bands);
+  Tiles.show("oceanBands", "ocean", () => describeBands(group));
 }
-
-const SHADE = "data-shade"; // marks the groups the shade is tiled in, one for each band
-
-const getShadeId = (band: number): string => `oceanBands-shade${band}`;
 
 /** how much of the shade a band lets through: the grey its mask is drawn in, the first band white */
 const getShadeAlpha = (bands: CoastalBands, band: number): number =>
   (bands.shade * Math.round(255 * (1 - (band - 1) / bands.count))) / 255;
-
-/** the groups of the shade past a band, with their tiles */
-function removeShadeGroups(group: Element, past = 0): void {
-  for (const shade of group.querySelectorAll(`:scope > g[${SHADE}]`)) {
-    const band = Number(shade.getAttribute(SHADE));
-    if (band <= past) continue;
-    Tiles.hide(getShadeId(band));
-    shade.remove();
-  }
-}
 
 interface Coast {
   shapes: [string, Shape][]; // the outlines of the land
@@ -118,31 +99,16 @@ function readCoast(): Coast {
   return { shapes, followed };
 }
 
-/**
- * The lines as tiles in the group, and the shade under them in a group for each band, as faint as the band is: its
- * tiles are then solid, and neighbours can overlap unseen. The rects stay in the group, unseen
- */
-function tileBands(group: Element, bands: CoastalBands): void {
-  let coast: Coast | null = null; // read once for the tiles shown now: a change of style later reads it again
-  let isShowing = true;
-  const describe = (target: Element, band: number) => {
-    const read = coast ?? readCoast();
-    if (isShowing) coast = read;
-    return describeBand(target, band, read);
-  };
-  const count = bands.shade > 0 ? bands.count : 0;
-  removeShadeGroups(group, count);
-  for (let band = 1; band <= count; band++) {
-    const shade =
-      group.querySelector(`:scope > g[${SHADE}="${band}"]`) ?? // a new one after the rects, under the bands before
-      group.insertBefore(document.createElementNS(group.namespaceURI, "g"), group.querySelector(":scope > g"));
-    shade.setAttribute(SHADE, String(band));
-    shade.setAttribute("opacity", String(getShadeAlpha(bands, band)));
-    Tiles.show(getShadeId(band), "ocean", () => describe(shade, band));
-  }
-  Tiles.show("oceanBands", "ocean", () => describe(group, 0));
-  isShowing = false;
-  coast = null;
+/** The lines as tiles, and the shade under them, each band as faint as it is. The rects stay in the group, unseen */
+function describeBands(group: Element): SurfaceParams | null {
+  const bands = styles.ocean.options.bands;
+  if (!bands.render) return null;
+  const { shapes, followed } = readCoast();
+  const under = Array.from({ length: bands.shade > 0 ? bands.count : 0 }, (_, index) => ({
+    ops: describeBand(index + 1, shapes, followed),
+    opacity: getShadeAlpha(bands, index + 1)
+  }));
+  return { group, shapes, under, ops: describeBand(0, shapes, followed), masked: true };
 }
 
 /**
@@ -150,9 +116,8 @@ function tileBands(group: Element, bands: CoastalBands): void {
  * reaches from its line in to the line of the band before; a line is drawn wide and its inside cut out again, band
  * by band from the widest in, so that the lines of two coasts merge in a strait
  */
-function describeBand(group: Element, band: number, { shapes, followed }: Coast): SurfaceParams | null {
+function describeBand(band: number, shapes: Coast["shapes"], followed: string[]): PaintOp[] {
   const bands = styles.ocean.options.bands;
-  if (!bands.render || band > bands.count) return null;
   const round = { join: "round", cap: "round" } as const;
   const along = (stroke: string, width: number, cut = false): LineOp[] =>
     width > 0 ? followed.map(shape => ({ ...round, shape, stroke, width, cut })) : [];
@@ -171,5 +136,5 @@ function describeBand(group: Element, band: number, { shapes, followed }: Coast)
     }
   }
   const clear: FillOp[] = shapes.map(([shape]) => ({ shape, fill: "#000", rule: "nonzero", cut: true }));
-  return { group, shapes, ops: [...ops, ...clear], masked: true };
+  return [...ops, ...clear];
 }

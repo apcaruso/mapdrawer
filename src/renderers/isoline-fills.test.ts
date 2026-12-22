@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { buildFillPaths, describeFills, drawFillPaths, recolorFillPaths, removeFillPaths } from "./isoline-fills";
+import type { SurfaceParams } from "./tiles/tiles";
 
 const colors = ["#000000", "#abcdef", "url(#hatch1)"];
 const build = (isolines: Parameters<typeof buildFillPaths>[1]) =>
@@ -47,8 +48,6 @@ const areas: Areas = { 0: { fill: "M5,5Z" }, 1: { fill: "M1,1Z", shore: "M0,0Z",
 /** a group of areas in a map, styled by its attributes and by what its style computes to */
 function createGroup(id: string, attrs = "", style: Partial<typeof computed> = {}, isolines = areas): Element {
   document.body.innerHTML = /* html */ `<svg>
-    <filter id="splotch"><feTurbulence /></filter>
-    <filter id="dropShadow"><feGaussianBlur in="SourceAlpha" /></filter>
     <g id="viewbox"><g id="${id}" ${attrs}></g></g>
   </svg>`;
   globalThis.pack = { features: [] } as unknown as typeof globalThis.pack;
@@ -61,14 +60,6 @@ function createGroup(id: string, attrs = "", style: Partial<typeof computed> = {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("drawFillPaths", () => {
-  test("draws the areas again under what else the group holds", () => {
-    const group = createGroup("cults");
-    group.insertAdjacentHTML("beforeend", /* html */ `<g class="tiles"></g>`);
-    drawFillPaths(group, build({ 0: { fill: "M7,7Z" } }));
-    expect(Array.from(group.children, child => child.id || child.getAttribute("class"))).toEqual(["biome0", "tiles"]);
-    expect(group.querySelector("#biome0")?.getAttribute("d")).toBe("M7,7Z");
-  });
-
   test("recolours and removes an area in place", () => {
     const group = createGroup("cults");
     recolorFillPaths(group, "biome", 1, "#123456");
@@ -83,17 +74,16 @@ describe("drawFillPaths", () => {
 });
 
 describe("describeFills", () => {
-  const paint = (group: Element) => describeFills(group)?.ops.map(op => JSON.stringify(op));
+  const describeAreas = (group: Element) => describeFills(group) as SurfaceParams | null; // of areas the tiles can show
+  const paint = (group: Element) => describeAreas(group)?.ops.map(op => JSON.stringify(op));
 
-  test("paints each area in turn, side by side, the gaps as lines, the lot cut by the land", () => {
-    const params = describeFills(createGroup("cults"));
-    expect(params?.masked).toBe(true);
+  test("paints each area in turn, side by side, the gaps as lines", () => {
+    const params = describeAreas(createGroup("cults"));
     expect(params?.ops.map(op => JSON.stringify(op))).toEqual([
       '{"shape":"cults:biome-shore1","fill":"#abcdef","rule":"evenodd","joined":true}',
       '{"shape":"cults:biome0","fill":"#000000","rule":"evenodd","joined":true}',
       '{"shape":"cults:biome1","fill":"#abcdef","rule":"evenodd","joined":true}',
-      '{"stroke":"#abcdef","width":3,"alpha":1,"cap":"butt","join":"round","shape":"cults:biome-gap1"}',
-      '{"mask":[]}'
+      '{"stroke":"#abcdef","width":3,"alpha":1,"cap":"butt","join":"round","shape":"cults:biome-gap1"}'
     ]);
     expect(Array.from(params!.shapes)).toContainEqual(["cults:biome-gap1", "M1,2L3,4"]);
   });
@@ -108,24 +98,10 @@ describe("describeFills", () => {
   });
 
   test("leaves a hatched area, and an outline the tiles cannot draw, to the shapes", () => {
-    expect(describeFills(createGroup("cults", "", {}, { 1: { fill: "M5,5Z" }, 2: { fill: "M6,6Z" } }))).toBeNull();
-    expect(describeFills(createGroup("cults", "", { strokeDashoffset: "2px" }))).toBeNull();
+    const hatched = createGroup("cults", "", {}, { 1: { fill: "M5,5Z" }, 2: { fill: "M6,6Z" } });
+    expect(describeFills(hatched)).toBe(hatched);
+    const moved = createGroup("cults", "", { strokeDashoffset: "2px" });
+    expect(describeFills(moved)).toBe(moved);
     expect(describeFills(createGroup("cults", "", {}, {}))).toBeNull();
-  });
-
-  test("leaves the group to a filter that reads its alpha, its own or the one of its layer", () => {
-    expect(describeFills(createGroup("cults", 'filter="url(#dropShadow)"'))).toBeNull();
-    const group = createGroup("provincesBody");
-    group.parentElement!.setAttribute("filter", "url(#dropShadow)");
-    expect(describeFills(group)).toBeNull();
-    group.parentElement!.setAttribute("filter", "url(#splotch)");
-    expect(describeFills(group)?.masked).toBe(true);
-  });
-
-  test("keeps the mask on a group whose filter works before it, and on biomes not cut by the land", () => {
-    expect(describeFills(createGroup("cults", 'filter="url(#splotch)"'))?.masked).toBeUndefined();
-    expect(describeFills(createGroup("biomes", 'mask="url(#land)"'))?.masked).toBe(true);
-    expect(paint(createGroup("biomes"))).toHaveLength(4);
-    expect(describeFills(createGroup("biomes"))?.masked).toBeUndefined();
   });
 });

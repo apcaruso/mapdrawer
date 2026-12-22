@@ -1,6 +1,5 @@
 import { Layers } from "@/components/layers";
 import type { River } from "@/generators/river-generator";
-import { getLandCover, getLandShapes } from "@/renderers/draw-landmass";
 import { COURSE_STEP } from "@/renderers/tiles/natural-shape";
 import type { PaintOp } from "@/renderers/tiles/tile-painter";
 import type { Shape } from "@/renderers/tiles/tile-worker";
@@ -204,28 +203,19 @@ function buildShape(river: River): RiverShape | null {
   };
 }
 
-/** Show the rivers as tiles where they can be. The tiles go under the shapes: a river left a shape shows over them */
+/** Show the rivers as tiles where they can be. The shapes lie over them: a river left a shape shows */
 function tile(): void {
   const group = document.getElementById("rivers");
   if (!group || !scene.valid || !Layers.isOn("rivers")) return;
-  if (!Tiles.show(SURFACE, "rivers", () => describeRivers(group))) return;
-  const tiles = group.querySelector(":scope > .tiles");
-  if (tiles && tiles !== group.firstElementChild) group.prepend(tiles);
+  Tiles.show(SURFACE, "rivers", () => describeRivers(group));
 }
 
-/** the rivers as fills cut by the land mask, which the tiles carry; a filter has to work on them before the mask cuts */
 function describeRivers(group: Element): SurfaceParams | null {
-  if (!scene.valid || styles.rivers.attrs.filter) return null;
+  if (!scene.valid) return null;
   const fill = styles.rivers.attrs.fill ?? getComputedStyle(group).fill;
   const tiled = Array.from(scene.values()).filter(shape => shape.id !== editedRiverId);
   const ops: PaintOp[] = tiled.map(({ id }) => ({ shape: id, fill: basinColors?.get(id) ?? fill, rule: "nonzero" }));
-  return {
-    group,
-    shapes: [...tiled.map(getRiverShape), ...getLandShapes()],
-    ops: [...ops, { mask: getLandCover("#000") }],
-    masked: true,
-    hit: "fill"
-  };
+  return { group, shapes: tiled.map(getRiverShape), ops, hit: "fill" };
 }
 
 function reconcileRivers({ root, bounds }: ViewportRenderContext): void {
@@ -241,8 +231,7 @@ function reconcileRivers({ root, bounds }: ViewportRenderContext): void {
 
   const elements = new Map<string, Element>();
   for (const child of container.querySelectorAll(":scope > path")) {
-    if (visibleIds.has(child.id))
-      elements.set(child.id, child); // the tiles of the layer stay
+    if (visibleIds.has(child.id)) elements.set(child.id, child);
     else child.remove();
   }
 

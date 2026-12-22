@@ -56,7 +56,17 @@ function sizeToGraph(rect: SVGRectElement): void {
 }
 
 const RING_FILL = "#ecf2f9";
+const PATTERN_SIZE = 100; // map units
 let rings: { paths: string[]; opacity: number } = { paths: [], opacity: 0 }; // as last drawn, from the coast outwards
+
+/** the pattern as a picture, laid over the whole map again and again */
+function describePattern(group: Element): SurfaceParams | null {
+  const { pattern, patternOpacity } = styles.ocean.options;
+  if (!pattern || !patternOpacity) return null;
+  const image = new URL(pattern, document.baseURI).href;
+  const box = { x0: 0, y0: 0, x1: PATTERN_SIZE, y1: PATTERN_SIZE };
+  return { group, shapes: [], ops: [{ image, box, repeat: true, alpha: patternOpacity }] };
+}
 
 /** the ocean outline rings, stacked from the coast outwards so the overlap deepens the shade */
 export function drawOcean(): void {
@@ -82,9 +92,8 @@ export function drawOcean(): void {
   TIME && console.timeEnd("drawOcean");
 }
 
-/** the rings as tiles, painted over the base colour: a tile is then solid, and neighbours can overlap unseen */
-function describeOcean(group: Element): SurfaceParams | null {
-  if (!rings.paths.length) return null;
+/** the rings as tiles, over the base colour */
+function describeOcean(group: Element): SurfaceParams {
   const base = group.querySelector("#oceanBase");
   const fill = styles.ocean.base.attrs.fill ?? (base ? getComputedStyle(base).fill : "none");
   const shapes = rings.paths.map((path, index): [string, string] => [`ocean:${index}`, path]);
@@ -108,13 +117,12 @@ export function removeOcean(): void {
   removeRings();
   removeCoastalWaves();
   removeCoastalBands();
-  for (const id of ["oceanLayers", "oceanWaves"]) Tiles.hide(id);
+  for (const id of ["oceanLayers", "oceanPattern", "oceanWaves"]) Tiles.hide(id);
   hideBands();
 }
 
 let waveHalo = 0; // how wide a line along the coast the mask of the waves keeps clear, as last drawn
 
-/** the tiles of the group stay: they show the waves until the new ones are painted */
 function removeCoastalWaves(): void {
   for (const path of ensureEl("oceanWaves").querySelectorAll(":scope > path")) path.remove();
   document.getElementById("waves-mask")?.remove();
@@ -198,7 +206,9 @@ export function applyOceanPattern(): void {
   if (!pattern) return;
   pattern.setAttribute("href", styles.ocean.options.pattern);
   pattern.setAttribute("opacity", String(styles.ocean.options.patternOpacity));
-  pattern.setAttribute("width", "100");
-  pattern.setAttribute("height", "100");
+  pattern.setAttribute("width", String(PATTERN_SIZE));
+  pattern.setAttribute("height", String(PATTERN_SIZE));
+  const group = document.getElementById("oceanPattern");
+  if (group) Tiles.show("oceanPattern", "ocean", () => describePattern(group));
 }
 window.applyOceanPattern = applyOceanPattern;

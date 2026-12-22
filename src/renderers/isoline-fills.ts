@@ -1,7 +1,5 @@
 import { type LayerId, Layers } from "@/components/layers";
 import type { getIsolines } from "@/utils";
-import { getLandCover, getLandShapes } from "./draw-landmass";
-import { getFilter } from "./tiles/filter-style";
 import { getLineStyle } from "./tiles/line-style";
 import type { PaintOp } from "./tiles/tile-painter";
 import { type SurfaceParams, Tiles } from "./tiles/tiles";
@@ -16,7 +14,6 @@ const LAYERS: Record<string, LayerId> = {
   relig: "religions",
   biomes: "biomes"
 };
-const LAND_MASK = "url(#land)";
 
 /** One fill path per isoline, plus a stroked path where the area borders water, over the shores of all areas */
 export function buildFillPaths(name: string, isolines: Isolines, getColor: (index: number) => string): string {
@@ -39,8 +36,7 @@ export function buildFillPaths(name: string, isolines: Isolines, getColor: (inde
  * editors read and outline them, and the halos of the states are clipped by them
  */
 export function drawFillPaths(group: Element, paths: string): void {
-  for (const drawn of group.querySelectorAll(":scope > path")) drawn.remove(); // the tiles of the group stay
-  group.insertAdjacentHTML("afterbegin", paths);
+  group.innerHTML = paths;
   tile(group);
 }
 
@@ -77,19 +73,13 @@ function tile(group: Element): void {
   if (layer && Layers.isOn(layer)) Tiles.show(group.id, layer, () => describeFills(group));
 }
 
-/** the style sheet gives the land mask to all of the groups but the biomes, which have theirs as a style */
-const getMask = (group: Element): string | null => (group.id === "biomes" ? group.getAttribute("mask") : LAND_MASK);
-
-// a filter that reads the alpha of the areas finds the seams between them, smoothed as the tiles paint them
-const findsSeams = (filter: Element | null | undefined): boolean =>
-  filter === undefined || Boolean(filter?.querySelector("[in=SourceAlpha]"));
-
-/** The areas as the group draws them, each filled and outlined in turn, cut by the land mask: the tiles carry it */
-export function describeFills(group: Element): SurfaceParams | null {
+/** The areas as the group draws them, each filled and outlined in turn. Hatching is a pattern of the page: shapes */
+export function describeFills(group: Element): SurfaceParams | Element | null {
   const paths = Array.from(group.querySelectorAll(":scope > path")).filter(path => path.getAttribute("d"));
+  if (!paths.length) return null;
   const outline = getLineStyle(group); // of every area: an outline of its own is an editor pointing at it, and shows
   const gap = getLineStyle(group, { stroke: "#000", width: 1 });
-  if (!paths.length || outline === undefined || !gap) return null;
+  if (outline === undefined || !gap) return group;
   const rule = getComputedStyle(group).fillRule === "nonzero" ? "nonzero" : "evenodd";
 
   const ops: PaintOp[] = [];
@@ -98,18 +88,12 @@ export function describeFills(group: Element): SurfaceParams | null {
     const shape = `${group.id}:${path.id}`;
     const fill = path.getAttribute("fill");
     const paint = fill === "none" ? path.getAttribute("stroke") : fill;
-    if (!paint || paint.includes("url(")) return null; // a hatching is a pattern of the page
+    if (!paint || paint.includes("url(")) return group;
     const width = Number(path.getAttribute("stroke-width"));
     if (fill !== "none")
       ops.push({ shape, fill: paint, rule, joined: true }, ...(outline ? [{ ...outline, shape }] : []));
     else if (width > 0) ops.push({ ...gap, shape, stroke: paint, width });
     shapes.push([shape, path.getAttribute("d")!]);
   }
-
-  const filter = getFilter(group);
-  if (findsSeams(filter) || findsSeams(getFilter(group.parentElement!))) return null;
-  // a filter works before the mask cuts: both stay with the group, as does a mask that is not the land
-  if (filter || getMask(group) !== LAND_MASK) return { group, shapes, ops };
-  ops.push({ mask: getLandCover("#000") });
-  return { group, shapes: [...shapes, ...getLandShapes()], ops, masked: true };
+  return { group, shapes, ops };
 }

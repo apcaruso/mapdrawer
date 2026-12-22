@@ -18,8 +18,7 @@ export function drawCoastline(layer: Layer): void {
   const outlined = getOutlined(layer.getEl());
   for (const group of layer.getEl().children) {
     const uses = outlined.get(group.id)!.map(({ i }) => `<use href="#feature_${i}" data-f="${i}"></use>`);
-    for (const use of group.querySelectorAll(":scope > use")) use.remove(); // the tiles of the group stay
-    group.insertAdjacentHTML("afterbegin", uses.join(""));
+    group.innerHTML = uses.join("");
     Tiles.show(group.id, "coastline", () => describeOutlines(group));
   }
 }

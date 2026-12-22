@@ -2,6 +2,7 @@ import { type D3ZoomEvent, interpolateZoom, select, type ZoomView, zoom, zoomIde
 import { holdSizes } from "@/components/held-sizes";
 import { Layers } from "@/components/layers";
 import { HELD_FROM, isWindowCovered, setMapPictured, setViewportTransform, viewport } from "@/components/viewport";
+import { Tiles } from "@/renderers/tiles/tiles";
 import { ViewportLayers } from "@/renderers/viewport/viewport-renderer";
 import { ensureEl, findEl } from "@/utils/nodeUtils";
 import { rn } from "@/utils/numberUtils";
@@ -58,6 +59,7 @@ function onZoom(event: D3ZoomEvent<SVGSVGElement, unknown>): void {
   }
 
   setViewportTransform(k, x, y);
+  Tiles.follow(); // in the same frame as the map itself
 
   pendingScaleChange = pendingScaleChange || isScaleChanged;
   pendingPositionChange = pendingPositionChange || isPositionChanged;
@@ -317,8 +319,8 @@ export function invokeActiveZooming(): void {
   if (options.map.labels.resizeOnZoom) applyLabelsZoomSize();
   ViewportLayers.renderNow();
 
-  if (!customization && options.app.performance.stateHalos) {
-    const statesHalo = select("#statesHalo");
+  const statesHalo = select<SVGGElement, unknown>("#statesHalo");
+  if (!customization && options.app.performance.stateHalos && !statesHalo.node()?.hasAttribute("data-tiles")) {
     const desired = styles.states.statesHalo.options.width;
     const haloSize = rn(desired / viewport.scale ** 0.8, 2);
     statesHalo.attr("stroke-width", haloSize).style("display", haloSize > 0.1 ? "block" : "none");

@@ -223,27 +223,40 @@ a {
   fill-rule: evenodd;
 }
 
-/* tiles are painted with the mask of their layer in them */
-:is(#landmass, #rivers, #statesBody, #provincesBody, #relig, #cults)[data-tiles="masked"],
-[data-tiles="masked"] {
-  mask: none;
+/* the layers shown as tiles are on a canvas under the map, with their masks and filters painted in them. Their shapes
+   stay in the map, unseen, for the pointer and the editors to find */
+#mapScreen {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  background-color: #000000;
+  pointer-events: none;
 }
 
-/* the shapes of a layer shown as tiles stay in it, unseen, for the pointer to find */
-[data-tiles-hit] > :not(.tiles) {
+[data-map-screen] #map {
+  background-color: transparent;
+}
+
+:is(#mapScreen, [data-tiles])[data-tiles] {
+  mask: none;
+  filter: none;
+}
+
+[data-tiles] > :not(g) {
   visibility: hidden;
 }
 
-[data-tiles-hit="stroke"] > :not(.tiles) {
+[data-tiles-hit="stroke"] > * {
   pointer-events: stroke;
 }
 
-[data-tiles-hit="fill"] > :not(.tiles, [data-lake-embellishment]) {
+[data-tiles-hit="fill"] > :not([data-lake-embellishment]) {
   pointer-events: fill;
 }
 
 /* deep in the map these lines are found by line-finder.ts: a browser would take seconds */
-[data-held] [data-tiles-hit="stroke"] > :not(.tiles) {
+[data-held] [data-tiles-hit="stroke"] > * {
   pointer-events: none;
 }
 
@@ -266,28 +279,10 @@ a {
   stroke-dasharray: none;
 }
 
-/* the waves and the coastal bands stay in their group under its tiles, unseen: a file is written from them */
-#oceanWaves[data-tiles] > path,
-#oceanBands[data-tiles] > rect {
-  visibility: hidden;
-}
-
-/* tiles painted with the filter of their layer in them */
-[data-tiles-filter] {
-  filter: none;
-}
-
-/* areas shown as tiles keep their shapes, unseen: editors read them, and the halos of the states are clipped by them */
-:is(#statesBody, #provincesBody, #cults, #relig, #biomes)[data-tiles] > path {
+/* the outline an editor gives an area shows over the tiles, and nothing else of it */
+:is(#statesBody, #provincesBody, #cults, #relig, #biomes)[data-tiles] > path[stroke]:not([fill="none"]) {
+  visibility: visible;
   fill: none;
-}
-
-/* the outline an editor gives an area shows over the tiles: the one of the group and the gap lines are in them */
-:is(#statesBody, #provincesBody, #cults, #relig, #biomes)[data-tiles] > path:is([fill="none"], :not([stroke])) {
-  stroke: none;
-}
-
-:is(#statesBody, #provincesBody, #cults, #relig, #biomes)[data-tiles="masked"] > path[stroke]:not([fill="none"]) {
   mask: url(#land);
 }
 
@@ -297,17 +292,17 @@ a {
 }
 
 /* a river shown over its tiles: the one being edited, and the outline of one pointed at in a list */
-#rivers[data-tiles-hit] > path:is([data-shaped], [stroke]) {
+#rivers[data-tiles] > path:is([data-shaped], [stroke]) {
   visibility: visible;
   mask: url(#land);
 }
 
-#rivers[data-tiles-hit] > path[stroke]:not([data-shaped]) {
+#rivers[data-tiles] > path[stroke]:not([data-shaped]) {
   fill: none;
 }
 
 /* a route shown over its tiles: the one being edited or drawn, and one pointed at in a list */
-#routes > [data-tiles-hit] > path:is([data-shaped], [stroke]) {
+#routes > [data-tiles] > path:is([data-shaped], [stroke]) {
   visibility: visible;
 }
 
@@ -315,7 +310,7 @@ a {
   mask: url(#water);
 }
 
-/* the tiles of the lakes carry that mask: it comes off the layer when no group of it is left as shapes */
+/* the mask comes off the layer when no group of it is left as shapes */
 #lakes:not(:has(> g:not([data-tiles]) > *)) {
   mask: none;
 }

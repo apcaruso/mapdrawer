@@ -1,5 +1,6 @@
 import { closeDialogs, destroyDialog } from "@/components/dialog/dialog-helpers";
 import { viewport } from "@/components/viewport";
+import { Tiles } from "@/renderers/tiles/tiles";
 import { ensureEl, minmax, rn } from "../utils";
 
 function open(): void {
@@ -17,20 +18,22 @@ function open(): void {
     },
     close: closeMinimap
   });
+  drawPicture();
 }
 
 function renderDialog(): void {
   destroyDialog("minimap");
   const html = /* html */ `<div id="minimap" class="dialog stable">
       <div id="minimapViewportWrap">
+        <canvas id="minimapPicture"></canvas>
         <svg id="minimapSurface" preserveAspectRatio="xMidYMid meet" aria-label="Map minimap">
-          <use id="minimapMapUse" href="#mapPan"></use>
           <rect id="minimapViewport"></rect>
         </svg>
       </div>
     </div>`;
   ensureEl("dialogs").insertAdjacentHTML("beforeend", html);
   ensureEl("minimapSurface").addEventListener("click", minimapClickToPan);
+  stopFollowing = Tiles.onOverview(drawPicture);
 
   document.getElementById("minimapStyles")?.remove();
   const style = document.createElement("style");
@@ -53,14 +56,18 @@ function renderDialog(): void {
     }
 
     #minimapSurface {
+      position: relative;
       display: block;
       width: 100%;
       height: auto;
       cursor: crosshair;
     }
 
-    #minimapMapUse {
-      pointer-events: none;
+    #minimapPicture {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
     }
 
     #minimapViewport {
@@ -75,7 +82,20 @@ function renderDialog(): void {
   document.head.append(style);
 }
 
+let stopFollowing = () => {};
+
+/** the whole map, small */
+function drawPicture(): void {
+  const canvas = document.getElementById("minimapPicture") as HTMLCanvasElement | null;
+  if (!canvas) return;
+  const { width, height } = options.map.graph;
+  canvas.width = Math.round(canvas.clientWidth * (window.devicePixelRatio || 1));
+  canvas.height = Math.round((canvas.width * height) / width);
+  Tiles.drawOverview(canvas);
+}
+
 function closeMinimap(): void {
+  stopFollowing();
   $("#minimap").dialog("destroy");
   ensureEl("minimap").remove();
   document.getElementById("minimapStyles")?.remove();
@@ -101,15 +121,11 @@ function minimapClickToPan(event: MouseEvent): void {
 function updateMinimap(): void {
   const minimap = document.getElementById("minimapSurface") as SVGSVGElement | null;
   const viewportRect = document.getElementById("minimapViewport") as SVGRectElement | null;
-  const mapUse = document.getElementById("minimapMapUse") as SVGUseElement | null;
-  if (!minimap || !viewportRect || !mapUse) return;
+  if (!minimap || !viewportRect) return;
 
   minimap.setAttribute("viewBox", `0 0 ${options.map.graph.width} ${options.map.graph.height}`);
 
-  // the map already has the current transform; invert it in minimap to show the whole world map.
   const inverseScale = viewport.scale ? 1 / viewport.scale : 1;
-  mapUse.setAttribute("transform", `scale(${inverseScale}) translate(${-viewport.x} ${-viewport.y})`);
-
   const left = Math.max(0, -viewport.x * inverseScale);
   const top = Math.max(0, -viewport.y * inverseScale);
   const width = Math.min(options.map.graph.width, left + viewport.width * inverseScale) - left;

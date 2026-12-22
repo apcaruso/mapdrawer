@@ -70,7 +70,7 @@ afterEach(() => vi.unstubAllGlobals());
 test("a plain group fills and outlines each lake in turn", () => {
   drawLakes(layer);
   const { ops } = mocks.described.get("freshwater")!;
-  expect(ops.map(op => Object.keys(op)[1] ?? "mask")).toEqual(["fill", "stroke", "fill", "stroke", "mask"]);
+  expect(ops.map(op => Object.keys(op)[1])).toEqual(["fill", "stroke", "fill", "stroke"]);
   expect(ops.some(op => "under" in op || "cut" in op)).toBe(false);
 });
 

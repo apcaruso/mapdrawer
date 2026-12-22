@@ -20,10 +20,9 @@ vi.mock("@/renderers/tiles/tiles", () => ({
     show: (_id: string, _layer: string, describe: () => SurfaceParams | null) => {
       mocks.describe = describe;
       const params = mocks.tiled ? describe() : null;
-      if (params && !params.group.querySelector(".tiles")) params.group.insertAdjacentHTML("beforeend", TILES);
       return params !== null;
     },
-    hide: () => document.querySelector("#rivers > .tiles")?.remove(),
+    hide: () => {},
     isSettled: () => mocks.settled
   }
 }));
@@ -39,8 +38,6 @@ import {
   setEditedRiver,
   toggleBasinHighlight
 } from "./draw-rivers";
-
-const TILES = '<g class="tiles"></g>';
 
 function river(i: number, x: number, basin = i): River {
   const points: [number, number][] = [
@@ -189,50 +186,22 @@ test("rivers with mismatched points fall back to the cell course", () => {
   expect(addMeandering).toHaveBeenCalledWith([1, 2, 3], undefined);
 });
 
-test("the tiles are told every river, as a fill the land mask cuts, and the shapes in view stay for the pointer", () => {
+test("the tiles are told every river, as a fill, and the shapes in view stay for the pointer", () => {
   mocks.tiled = true;
   drawRivers();
 
   const params = mocks.describe!()!;
-  expect(Array.from(params.shapes, ([id]) => id)).toEqual(["river1", "river2", "feature:1"]);
+  expect(Array.from(params.shapes, ([id]) => id)).toEqual(["river1", "river2"]);
   expect(params.ops).toEqual([
     { shape: "river1", fill: "#5d97bb", rule: "nonzero" },
-    { shape: "river2", fill: "#5d97bb", rule: "nonzero" },
-    { mask: [{ shape: "feature:1", fill: "#000" }] }
+    { shape: "river2", fill: "#5d97bb", rule: "nonzero" }
   ]);
-  expect(params).toMatchObject({ masked: true, hit: "fill" });
-  expect(Array.from(document.getElementById("rivers")!.children, child => child.id || child.tagName)).toEqual([
-    "g",
-    "river1"
-  ]);
+  expect(params.hit).toBe("fill");
+  expect(Array.from(document.getElementById("rivers")!.children, child => child.id)).toEqual(["river1"]);
 
   toggleBasinHighlight();
   expect(mocks.describe!()!.ops.slice(0, 2)).toMatchObject([{ fill: "#1f77b4" }, { fill: "#ff7f0e" }]);
   toggleBasinHighlight();
-});
-
-test("the tiles of the layer stay through a pan and a redraw, under the shapes", () => {
-  mocks.tiled = true;
-  drawRivers();
-  const tiles = document.querySelector("#rivers > .tiles");
-
-  setViewportTransform(1, -500, 0);
-  ViewportLayers.renderNow();
-  drawRivers();
-  expect(document.querySelector("#rivers > .tiles")).toBe(tiles);
-  expect(document.getElementById("rivers")!.firstElementChild).toBe(tiles);
-  expect(document.querySelectorAll("#rivers > path")).toHaveLength(1);
-
-  removeRivers();
-  expect(document.getElementById("rivers")!.childElementCount).toBe(0);
-});
-
-test("a river with a filter on is left to the shapes", () => {
-  mocks.tiled = true;
-  styles.rivers.attrs.filter = "url(#blur3)";
-  drawRivers();
-  expect(mocks.describe!()).toBeNull();
-  expect(document.querySelector("#rivers > .tiles")).toBeNull();
 });
 
 test("the river being edited is a shape over the tiles, which leave it out until the edit ends", () => {
@@ -247,7 +216,7 @@ test("the river being edited is a shape over the tiles, which leave it out until
   drawRivers();
 
   setEditedRiver(1);
-  expect(getTiled()).toEqual(["river2", "feature:1"]);
+  expect(getTiled()).toEqual(["river2"]);
   expect(document.getElementById("river1")!.hasAttribute("data-shaped")).toBe(true);
 
   const clone = document.getElementById("map")!.cloneNode(true) as SVGSVGElement;
@@ -256,7 +225,7 @@ test("the river being edited is a shape over the tiles, which leave it out until
 
   mocks.settled = false; // the tiles have the river back, but do not show it yet
   setEditedRiver(null);
-  expect(getTiled()).toEqual(["river1", "river2", "feature:1"]);
+  expect(getTiled()).toEqual(["river1", "river2"]);
   runFrame();
   expect(document.getElementById("river1")!.hasAttribute("data-shaped")).toBe(true);
 

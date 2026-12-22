@@ -82,21 +82,16 @@ function handBack(): void {
   layer.render();
 }
 
-/** Show the routes of each group as tiles where they can be. The tiles go under the shapes: one left a shape shows */
+/** Show the routes of each group as tiles where they can be. The shapes lie over them: one left a shape shows */
 function tile(): void {
   if (!scene.valid || !Layers.isOn("routes")) return;
-  for (const group of getGroups()) {
-    if (!Tiles.show(getSurfaceId(group), "routes", () => describeRoutes(group))) continue;
-    const tiles = group.querySelector(":scope > .tiles");
-    if (tiles && tiles !== group.firstElementChild) group.prepend(tiles);
-  }
+  for (const group of getGroups()) Tiles.show(getSurfaceId(group), "routes", () => describeRoutes(group));
 }
 
-/** the routes of a group as one line of many stretches; a filter or a mask of the group is left to the shapes */
+/** the routes of a group as one line of many stretches */
 function describeRoutes(group: Element): SurfaceParams | null {
-  const { filter, mask } = styles.routes.groups[group.id]?.attrs ?? {};
   const tiled = Array.from(scene.values()).filter(shape => shape.group === group.id && shape.id !== editedRouteId);
-  const line = scene.valid && tiled.length && !filter && !mask ? getLineStyle(group) : null;
+  const line = scene.valid && tiled.length ? getLineStyle(group) : null;
   if (!line) return null;
   const shape = `routes:${group.id}`;
   return {

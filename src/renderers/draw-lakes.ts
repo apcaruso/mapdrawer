@@ -1,8 +1,7 @@
 import { type Layer, Layers } from "@/components/layers";
 import type { Feature } from "@/generators/features-generator";
-import { getFeatureShapes, getLandShapes, getWaterCover } from "./draw-landmass";
+import { getFeatureShapes } from "./draw-landmass";
 import { getLakeRipples } from "./lake-ripples";
-import { getShadow } from "./tiles/filter-style";
 import { getLineStyle } from "./tiles/line-style";
 import { getPath } from "./tiles/natural-shape";
 import { type Box, getBox } from "./tiles/path-geometry";
@@ -38,8 +37,7 @@ export function drawLakes(layer: Layer): void {
   }
 
   for (const group of groups) {
-    const tiles = group.querySelector(":scope > .tiles"); // the tiles of the group stay, over its shapes
-    group.replaceChildren(...(uses[group.id] || []), ...(tiles ? [tiles] : []));
+    group.replaceChildren(...(uses[group.id] || []));
   }
   drawLakeEmbellishments(layer);
 }
@@ -49,16 +47,13 @@ export function removeLakeTiles(layer: Layer): void {
   for (const group of getGroups(layer)) Tiles.hide(getSurfaceId(group));
 }
 
-/** Show the lakes of each group as tiles where they can be. The mask of the layer comes off it with the last group */
+/** Show the lakes of each group as tiles where they can be */
 function tile(layer: Layer): void {
   if (!Layers.isOn("lakes")) return;
   for (const group of getGroups(layer)) Tiles.show(getSurfaceId(group), "lakes", () => describeLakes(group));
 }
 
-/**
- * the lakes of a group, filled, rippled and outlined, over the shadow of its filter and cut by the water mask of the
- * layer: the tiles carry both
- */
+/** the lakes of a group, filled, rippled and outlined */
 function describeLakes(group: Element): SurfaceParams | null {
   const lakes = Array.from(
     group.querySelectorAll(":scope > use[data-f]"),
@@ -66,8 +61,7 @@ function describeLakes(group: Element): SurfaceParams | null {
   );
   const style = getComputedStyle(group);
   const line = getLineStyle(group);
-  const shadow = getShadow(group);
-  const isPlain = line !== undefined && shadow !== undefined && !style.fill.includes("url(");
+  const isPlain = line !== undefined && !style.fill.includes("url(");
   if (!lakes.length || lakes.some(lake => !lake) || !isPlain) return null;
 
   const shapes = getFeatureShapes(lakes);
@@ -84,11 +78,9 @@ function describeLakes(group: Element): SurfaceParams | null {
     if (style.fill !== "none") ops.push({ shape, ...fill });
     if (line) ops.push({ shape, ...line });
   }
-  if (!ops.length) return null;
-  if (shadow) ops.push({ shadow });
-  ops.push({ mask: getWaterCover("#000") });
-  const all = [...ripples.shapes, ...shapes, ...getLandShapes()];
-  return { group, shapes: all, ops, masked: true, filtered: Boolean(shadow), hit: "fill" };
+  // the islands in a lake cut its ripples
+  const all = [...ripples.shapes, ...shapes, ...getFeatureShapes(getLakeIslands())];
+  return ops.length ? { group, shapes: all, ops, hit: "fill" } : null;
 }
 
 const rippled = new WeakMap<Element, { lake: number; gap: number }>(); // what the drawn ripples are for

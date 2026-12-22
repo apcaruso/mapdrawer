@@ -17,10 +17,9 @@ vi.mock("@/renderers/tiles/tiles", () => ({
     show: (id: string, _layer: string, describe: () => SurfaceParams | null) => {
       mocks.described.set(id, describe);
       const params = mocks.tiled ? describe() : null;
-      if (params && !params.group.querySelector(".tiles")) params.group.insertAdjacentHTML("beforeend", TILES);
       return params !== null;
     },
-    hide: (id: string) => document.querySelector(`#${id.slice(7)} > .tiles`)?.remove(),
+    hide: () => {},
     isSettled: () => mocks.settled
   }
 }));
@@ -29,8 +28,6 @@ import type { SurfaceParams } from "@/renderers/tiles/tiles";
 
 import "@/generators/styles";
 import { drawRoutes, getRouteBox, redrawRoute, removeRoutes, setEditedRoute, setTempRoute } from "./draw-routes";
-
-const TILES = '<g class="tiles"><clipPath><path></path></clipPath></g>';
 
 function route(i: number, x: number, group = "roads"): Route {
   return {
@@ -177,31 +174,7 @@ test("the tiles are told the routes of each group as one line, and the shapes in
     hit: "stroke"
   });
   expect(mocks.described.get("routes-searoutes")!()).toBeNull(); // no route, no tiles
-  expect(Array.from(document.getElementById("roads")!.children, child => child.id || child.tagName)).toEqual([
-    "g",
-    "route1"
-  ]);
-
-  styles.routes.groups.roads.attrs.filter = "url(#blur1)";
-  expect(mocks.described.get("routes-roads")!()).toBeNull(); // a filter works on the shapes
-});
-
-test("the tiles of a group stay through a pan, a redraw and an erase of the routes", () => {
-  mocks.tiled = true;
-  drawRoutes();
-  const tiles = document.querySelector("#roads > .tiles");
-
-  setViewportTransform(1, -500, 0);
-  ViewportLayers.renderNow();
-  drawRoutes();
-  expect(document.querySelector("#roads > .tiles")).toBe(tiles);
-  expect(document.getElementById("roads")!.firstElementChild).toBe(tiles);
-  expect(tiles!.querySelector("path")).not.toBeNull(); // the path of its clip is no route
-  expect(document.querySelectorAll("#roads > path")).toHaveLength(1);
-
-  removeRoutes();
-  expect(document.querySelectorAll("#routes > g")).toHaveLength(3);
-  expect(document.querySelectorAll("#routes path, #routes .tiles")).toHaveLength(0);
+  expect(Array.from(document.getElementById("roads")!.children, child => child.id)).toEqual(["route1"]);
 });
 
 test("the route being edited or drawn is a shape over the tiles, which leave the edited one out", () => {

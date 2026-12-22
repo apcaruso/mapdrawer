@@ -8,10 +8,11 @@ import {
   type IconOp,
   type Outline,
   type PaintOp,
+  paintSheets,
   paintTile,
+  type Sheet,
   shrink,
-  TILE_PIXELS,
-  thinEdges
+  TILE_PIXELS
 } from "./tile-painter";
 
 const map = { width: 1024, height: 512 };
@@ -84,6 +85,7 @@ function createPainter(shapes: Record<string, Record<string, Box>>) {
       },
       getOutlines: (shape: string): Outline[] =>
         Object.entries(shapes[shape] ?? {}).map(([name, box]) => ({ box, path: asPath({ names: [name] }) })),
+      getImage: () => undefined,
       paintIcons: (_: Canvas2D, { icons }: IconOp, box: Box, density: number) => {
         log.push(`icons of ${icons} in ${box.x0} ${box.y0} ${box.x1} ${box.y1} at ${density}`);
         return icons in shapes;
@@ -282,7 +284,10 @@ describe("paintTile", () => {
       "2: draw 1 source-over shadow 4 4 6",
       "2: aim 2 0 0 2 -499 13",
       `3: new ${TILE_PIXELS}`,
-      "3: draw 2 source-over at -12 -12"
+      "3: aim 2 0 0 2 -511 1",
+      "3: aim 1 0 0 1 -12 -12",
+      "3: draw 2 source-over",
+      "3: aim 2 0 0 2 -511 1"
     ]);
   });
 
@@ -299,6 +304,47 @@ describe("paintTile", () => {
     const ops: PaintOp[] = [{ shape: "ice", fill: "#eef" }, { shadow: { blur: 1, dx: 2, dy: 3 } }];
     expect(paintTile(ops, tile, map, painter)).toBeNull();
     expect(log.filter(line => line.includes("new"))).toHaveLength(1);
+  });
+});
+
+describe("paintSheets", () => {
+  const land: Sheet = { ops: [{ shape: "land", fill: "#eee" }] };
+  const states: Sheet = { ops: [{ shape: "state", fill: "#46a" }], opacity: 0.4, blend: "multiply" };
+
+  it("paints plain sheets on one canvas, and lays a faint one on it whole", () => {
+    const { painter, log } = createPainter({ land: { near }, state: { near } });
+    expect(paintSheets([land, states, land], tile, map, painter)).not.toBeNull();
+    expect(log).toEqual([
+      `1: new ${TILE_PIXELS}`,
+      "1: aim 2 0 0 2 -511 1",
+      "1: fill near #eee 1 source-over",
+      `2: new ${TILE_PIXELS}`,
+      "2: aim 2 0 0 2 -511 1",
+      "2: fill near #46a 1 source-over",
+      "1: aim 1 0 0 1 0 0",
+      "1: draw 2 multiply",
+      "1: aim 2 0 0 2 -511 1",
+      "1: fill near #eee 1 source-over"
+    ]);
+  });
+
+  it("cuts out of a sheet what the sheet has painted, and nothing under it", () => {
+    const { painter, log } = createPainter({ land: { near }, lake: { near } });
+    paintSheets([land, { ops: [...land.ops, { shape: "lake", fill: "#000", cut: true }] }], tile, map, painter);
+    expect(log.filter(line => line.includes("destination-out"))).toEqual(["2: fill near #000 1 destination-out"]);
+  });
+
+  it("paints a mask that several sheets have once", () => {
+    const { painter, log } = createPainter({ land: { near }, state: { near } });
+    const masked = { ops: [...states.ops, { mask: [{ shape: "land", fill: "#000" }], name: "land" }] };
+    paintSheets([masked, masked], tile, map, painter);
+    expect(log.filter(line => line.includes("fill near #000"))).toHaveLength(1);
+    expect(log.filter(line => line.includes("destination-in"))).toHaveLength(2);
+  });
+
+  it("leaves out the sheets that show from a later level, and an empty tile", () => {
+    const { painter } = createPainter({ land: { near }, state: { far } });
+    expect(paintSheets([{ ...land, from: 2 }, states], tile, map, painter)).toBeNull();
   });
 });
 
@@ -344,39 +390,5 @@ describe("shrink", () => {
       ops[5]
     ]);
     expect(shrink(ops, 1)).toBe(ops);
-  });
-});
-
-describe("thinEdges", () => {
-  it("leaves two tiles that overlap as faint, one over the other, as each was", () => {
-    const [size, was] = [16, 128];
-    const pixels = new Uint8ClampedArray(size * size * 4).fill(was);
-    const canvas = {
-      getImageData: (x: number, y: number, width: number, height: number) => {
-        const data = new Uint8ClampedArray(width * height * 4);
-        for (let row = 0; row < height; row++) {
-          const start = ((y + row) * size + x) * 4;
-          data.set(pixels.subarray(start, start + width * 4), row * width * 4);
-        }
-        return { data, width, height } as unknown as ImageData;
-      },
-      putImageData: ({ data, width, height }: ImageData, x: number, y: number) => {
-        for (let row = 0; row < height; row++)
-          pixels.set(data.subarray(row * width * 4, (row + 1) * width * 4), ((y + row) * size + x) * 4);
-      }
-    };
-    thinEdges(canvas as unknown as Canvas2D, size);
-    const getAlpha = (x: number, y: number) => pixels[(y * size + x) * 4 + 3] / 255;
-    const over = (alpha: number, times: number) => 1 - (1 - alpha) ** times;
-    expect(getAlpha(8, 8)).toBe(was / 255);
-    for (const [x, y] of [
-      [0, 8],
-      [1, 8],
-      [15, 8],
-      [8, 1],
-      [8, 14]
-    ])
-      expect(over(getAlpha(x, y), 2)).toBeCloseTo(was / 255, 1);
-    expect(over(getAlpha(0, 0), 4)).toBeCloseTo(was / 255, 1); // four of them meet in a corner
   });
 });

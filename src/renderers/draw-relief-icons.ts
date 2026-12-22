@@ -100,14 +100,13 @@ function reconcileRelief(context: ViewportRenderContext): void {
 /** hand the icons to the tile engine. False when it cannot show them: a symbol it cannot draw, or tiles are off */
 function showInTiles(terrain: Element): boolean {
   const wasShown = inTiles;
-  if (inTiles && !terrain.querySelector(":scope > .tiles")) stale = true; // the layer was emptied from outside
   if (!stale && !Tiles.isStale()) return inTiles;
   inTiles = Tiles.show(SURFACE, "relief", () => describeRelief(terrain));
   if (!inTiles) {
     if (wasShown) stale = true; // the images take over
     return false;
   }
-  for (const image of terrain.querySelectorAll(":scope > :not(.tiles)")) image.remove();
+  terrain.replaceChildren();
   releaseTiles();
   stale = false;
   return true;

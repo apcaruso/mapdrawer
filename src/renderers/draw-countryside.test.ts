@@ -92,11 +92,11 @@ test("tells the woods of a biome, the fields of the people and the height of the
   expect(people / hectares).toBeCloseTo(120);
 });
 
-test("is cut out of the land and painted deep in the map alone", () => {
+test("is painted on the land and deep in the map alone", () => {
   zoom(100);
   drawCountryside(layer);
   const { ops, masked, from } = mocks.shown[0];
-  expect(ops.at(-1)).toEqual({ mask: [{ shape: "feature:1", fill: "#000" }] });
-  expect(masked).toBe(true);
+  expect(ops.map(op => "country" in op)).toEqual([true]);
+  expect(masked).toBeFalsy(); // the group has the mask
   expect(from).toBeGreaterThan(5);
 });

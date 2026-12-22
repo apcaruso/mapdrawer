@@ -54,11 +54,9 @@ export function drawLandmass(layer: Layer): void {
   TIME && console.timeEnd("drawLandmass");
 }
 
-/** a filter works on the rect before the mask cuts it: with one the layer stays as shapes */
-function describeLandmass(group: Element): SurfaceParams | null {
-  if (styles.landmass.attrs.filter) return null;
+function describeLandmass(group: Element): SurfaceParams {
   const fill = styles.landmass.attrs.fill ?? getComputedStyle(group).fill;
-  return { group, shapes: getLandShapes(), ops: getLandCover(fill), masked: true, drawShapes: drawCover };
+  return { group, shapes: getLandShapes(), ops: [{ fill }], drawShapes: drawCover };
 }
 
 function drawCover(group: Element): void {

@@ -2,7 +2,6 @@ import { polygonArea, select } from "d3";
 import { Layers } from "@/components/layers";
 import type { Ice } from "@/generators/ice-generator";
 import { rn } from "@/utils";
-import { getShadow } from "./tiles/filter-style";
 import { getLineStyle } from "./tiles/line-style";
 import type { PaintOp } from "./tiles/tile-painter";
 import { type SurfaceParams, Tiles } from "./tiles/tiles";
@@ -14,11 +13,8 @@ export const drawIce = (): void => {
   TIME && console.time("drawIce");
 
   const group = document.getElementById("ice");
-  for (const drawn of group?.querySelectorAll(":scope > polygon") ?? []) drawn.remove(); // the tiles of the layer stay
-  group?.insertAdjacentHTML(
-    "beforeend",
-    pack.ice.map((ice: Ice) => (ice.type === "glacier" ? getGlacierHtml(ice) : getIcebergHtml(ice))).join("")
-  );
+  const getHtml = (ice: Ice) => (ice.type === "glacier" ? getGlacierHtml(ice) : getIcebergHtml(ice));
+  if (group) group.innerHTML = pack.ice.map(getHtml).join("");
   tile();
 
   TIME && console.timeEnd("drawIce");
@@ -33,13 +29,11 @@ export function setIceEdited(edited: boolean): void {
   Tiles.whenSettled(() => !isEdited && group?.removeAttribute("data-shaped"));
 }
 
-/** Show the ice as tiles where it can be. The tiles go under the polygons, which stay for the pointer to find */
+/** Show the ice as tiles where it can be. The polygons stay for the pointer to find */
 function tile(): void {
   const group = document.getElementById("ice");
   if (!group || !Layers.isOn("ice")) return;
-  if (!Tiles.show("ice", "ice", () => describeIce(group))) return;
-  const tiles = group.querySelector(":scope > .tiles");
-  if (tiles && tiles !== group.firstElementChild) group.prepend(tiles);
+  Tiles.show("ice", "ice", () => describeIce(group));
 }
 
 /** the outline of a piece of ice where it is drawn, wound like the others: where two overlap there is no hole */
@@ -48,20 +42,18 @@ function toPath({ points, offset: [dx, dy] = [0, 0] }: Ice): string {
   return `M${ring.map(([x, y]) => `${rn(x + dx, 2)},${rn(y + dy, 2)}`).join("L")}Z`;
 }
 
-/** the ice as one shape, filled and outlined, over the shadow of its filter: the tiles carry that filter */
+/** the ice as one shape, filled and outlined */
 function describeIce(group: Element): SurfaceParams | null {
   const style = getComputedStyle(group);
   const line = getLineStyle(group);
-  const shadow = getShadow(group);
-  const isPlain = line !== undefined && shadow !== undefined && !style.fill.includes("url(");
+  const isPlain = line !== undefined && !style.fill.includes("url(");
   if (isEdited || !pack.ice.length || !isPlain) return null;
 
   const ops: PaintOp[] = [];
   if (style.fill !== "none")
     ops.push({ shape: SHAPE, fill: style.fill, alpha: Number(style.fillOpacity), rule: "nonzero" });
   if (line) ops.push({ shape: SHAPE, ...line });
-  if (shadow && ops.length) ops.push({ shadow });
-  return { group, shapes: [[SHAPE, pack.ice.map(toPath).join("")]], ops, hit: "fill", filtered: Boolean(shadow) };
+  return { group, shapes: [[SHAPE, pack.ice.map(toPath).join("")]], ops, hit: "fill" };
 }
 
 export const redrawIceberg = (id: number): void => {

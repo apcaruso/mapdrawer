@@ -144,7 +144,7 @@ function describeCities(group: Element): SurfaceParams {
     ops: [
       ...cities.map(([city]) => ({ city, part: "ground" as const, ...look })),
       ...rivers.map(([shape]) => ({ shape, fill: "#000", cut: true, rule: "nonzero" as const })),
-      { mask: getLandCover("#000") },
+      { mask: getLandCover("#000"), name: "land" },
       ...cities.map(([city]) => ({ city, part: "water" as const, ...look }))
     ],
     masked: true,

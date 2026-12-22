@@ -3,10 +3,10 @@ import { getLineStyle } from "./tiles/line-style";
 import { type SurfaceParams, Tiles } from "./tiles/tiles";
 
 /** the borders of a group as tiles: the path stays under them, unseen, for the pointer to find */
-function describeBorders(group: Element): SurfaceParams | null {
+function describeBorders(group: Element): SurfaceParams | Element | null {
   const d = group.querySelector(":scope > path")?.getAttribute("d");
   const line = d ? getLineStyle(group) : null;
-  if (!d || !line) return null;
+  if (!d || !line) return line === undefined ? group : null;
   const shape = `borders:${group.id}`;
   return { group, shapes: [[shape, d]], ops: [{ shape, ...line }], hit: "stroke" };
 }
@@ -87,8 +87,7 @@ const bordersRenderer = () => {
     ["provinceBorders", provincePath]
   ] as const) {
     const group = ensureEl(id);
-    for (const drawn of group.querySelectorAll(":scope > path")) drawn.remove(); // the tiles of the group stay
-    group.insertAdjacentHTML("afterbegin", /* html */ `<path d="${path.join(" ")}"></path>`);
+    group.innerHTML = /* html */ `<path d="${path.join(" ")}"></path>`;
     Tiles.show(id, "borders", () => describeBorders(group));
   }
 
