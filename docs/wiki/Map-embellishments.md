@@ -5,7 +5,7 @@ Version 1.153.0 adds engraved terrain and water effects, illustrated icons and m
 Choose a preset at the top of the **Style** tab:
 
 - **Ink** uses a black-and-white engraved look.
-- **Cinderwood** combines warm parchment, illustrated relief and settlement icons.
+- **Cinderwood** combines warm parchment, shaded relief and illustrated settlement icons.
 - **Frostbite** uses a cold palette, straight strokes over the sea and shadowed labels.
 
 A preset replaces the map's style settings. Use **+** beside the preset selector to save your current style first if you want to return to it. You can adjust the following controls with any preset.
@@ -37,7 +37,7 @@ The setting applies to every lake in the group. To style one lake separately, cr
 
 ## Illustrated relief and settlements
 
-- In **Style → Relief Icons**, choose the **Illustrated** set alongside Simple, Colored and Gray.
+- In **Style → Relief**, set **Shown by** to **Icons** and choose the **Illustrated** set alongside Simple, Colored and Gray.
 - In **Style → Burg Icons**, select a burg group and choose an Illustrated icon: Palace, Burgh, Castle, Abbey, Caravanserai or Camp. The group's fill and stroke recolor its icon.
 - In **Style → Burg Anchors**, select a group and choose **Anchor** or **Harbor** for its port symbols. Adjust their size and horizontal/vertical shift independently of the burg icon. Shift is measured in icon-size units; positive values move right and down.
 

@@ -429,7 +429,7 @@ Ice data is stored as an array of objects with `i` not necessary equal to the el
 
 ## Relief
 
-Relief (terrain) icons are stored in `pack.relief: ReliefIcon[]`. The array order defines the rendering order: icons are sorted by their bottom edge, so the closer ones are drawn on top. Object structure:
+The relief layer shows the shade of the land, worked out from the heights and the rivers and never saved, or icons. The icons are stored in `pack.relief: ReliefIcon[]`. The array order defines the rendering order: icons are sorted by their bottom edge, so the closer ones are drawn on top. Object structure:
 
 - `icon`: `string` - id of the symbol in `#defs-relief`, without the leading `#`, e.g. `relief-mount-3`
 - `x`: `number` - left edge position
@@ -438,6 +438,8 @@ Relief (terrain) icons are stored in `pack.relief: ReliefIcon[]`. The array orde
 
 Generation settings live in the global style object as `style.relief`, serialized with the rest of the style at data index 48. Before v1.142.0 they were `set`, `size` and `density` attributes on the `#terrain` group:
 
+- `look`: `string` - what the layer shows: `shaded` (default) or `icons`
+- `shade`: `number` - how strong the light and the shade are, from 0 to 1
 - `set`: `string` - icons set: `simple`, `colored` or `gray`
 - `size`: `number` - base icon size multiplier
 - `density`: `number` - how densely icons are placed

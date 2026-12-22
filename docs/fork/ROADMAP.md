@@ -26,7 +26,7 @@
 | 7.1 — Correzioni dalla prova d'uso | ✅ | Disegnare le nazioni e cambiare vista. Vedi sotto |
 | 8 — Generatori come assistenti | ❌ scartato | Decisione dell'utente: è uno strumento per disegnare, la generazione non serve |
 | 9 — Rifinitura | in corso | Priorità: workflow fluido e nessun bug invalidante. Vedi sotto |
-| 10 — Zoom continuo fino alle città | fatto | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 fatta: motore a tasselli, con mare, terre, altimetria, costa, confini, rilievo, fiumi e strade, e zoom fluido, che durante il gesto scala la mappa già disegnata senza ricalcolare i livelli della pagina; lo spostamento prepara in anticipo ciò che sta per entrare nella vista. Fase 3 fatta: zoom continuo fino a un metro per pixel, con icone, nomi e tratti fermi sullo schermo. Fase 4 fatta: costa, laghi e fiumi che si fanno più fini da vicino, e tra una città e l'altra boschi, campi, villaggi e rilievo ombreggiato. Fase 5 fatta: ogni città ha la sua pianta sulla mappa, fino alle singole case, al posto del riquadro di Watabou. Fase 6 fatta: quartieri, vie, mura ed edifici notevoli si disegnano a mano, e il resto della città si dispone attorno. Vedi sotto |
+| 10 — Zoom continuo fino alle città | fatto | Fasi 0 e 1 fatte: misure su mappa popolata e tratti proporzionali alla modifica. Fase 2 fatta: motore a tasselli, con mare, terre, altimetria, costa, confini, rilievo, fiumi e strade, e zoom fluido, che durante il gesto scala la mappa già disegnata senza ricalcolare i livelli della pagina; lo spostamento prepara in anticipo ciò che sta per entrare nella vista. Fase 3 fatta: zoom continuo fino a un metro per pixel, con icone, nomi e tratti fermi sullo schermo. Fase 4 fatta: costa, laghi e fiumi che si fanno più fini da vicino, e tra una città e l'altra boschi, campi, villaggi e rilievo ombreggiato. Fase 5 fatta: ogni città ha la sua pianta sulla mappa, fino alle singole case, al posto del riquadro di Watabou. Fase 6 fatta: quartieri, vie, mura ed edifici notevoli si disegnano a mano, e il resto della città si dispone attorno. Poi un motore solo: tutta la mappa su un'unica superficie della scheda grafica, e le montagne mostrate dal rilievo del terreno invece che da disegnini. Vedi sotto |
 
 Lingua dell'interfaccia: **inglese**. Moduli nascosti: economia (beni, mercati, produzione, commercio), militare, journeys.
 
@@ -1942,6 +1942,59 @@ E i porti stavano spesso a chilometri dall'acqua, perché una cella è molto pi�
 - **Specchiando o ruotando la mappa**, i segni girano con lei, mentre le case che si riempiono da sole si dispongono in
   altro modo.
 - **Una sola casa** non si può disegnare: si disegnano quartieri ed edifici notevoli.
+
+### Cosa fa lo Step 10: un motore solo per tutta la mappa
+
+**Il problema.** Provato a mano su Brave, lo zoom andava ancora a scatti. Ogni livello aveva i suoi tasselli, e il
+browser doveva ricomporre centinaia di immagini a ogni fotogramma: con molti livelli accesi non ci stava dentro, qualunque
+fosse la velocità del codice.
+
+**Rimedio.**
+- **Un mosaico unico** (`tiles.ts`, `tile-painter.ts`). I worker dipingono tutti i livelli insieme in un solo tassello,
+  con opacità, filtri, maschere e fusioni comprese.
+- **Una sola superficie** (`map-screen.ts`). Il canvas `#mapScreen`, sotto la mappa, disegna a ogni fotogramma una
+  quarantina di tasselli con la scheda grafica, come Google Maps. Il costo non dipende da cosa contiene la mappa.
+- **Meno lavoro all'arrivo.** A fine zoom la pagina ricalcola molto meno, e la barra della scala si aggiorna dopo.
+- **Rotella continua** (`easeWheel`). Uno scatto della rotella diventa un movimento graduale invece di un salto.
+
+**Misure** (senza scheda grafica, schermo ad alta densità; intervallo tra due fotogrammi in ms: mediano / 95º percentile
+/ massimo).
+
+| | Prima | Dopo |
+| --- | --- | --- |
+| Zoom avanti | 17 / 30 / 262 | 18 / 28 / 78 |
+| Zoom indietro | 19 / 57 / 326 | 18 / 31 / 81 |
+| Spostamento | 17 / 19 / 31 | 17 / 19 / 31 |
+
+La resa è la stessa di prima in tutti i 14 stili, e i file esportati sono identici.
+
+**Limite noto.** Con una scheda grafica vera la fluidità non è stata misurata.
+
+### Cosa fa lo Step 10: montagne mostrate dal rilievo
+
+**Il problema.** Le montagne erano disegnini sparsi sulla mappa: da lontano illeggibili, da vicino fuori scala.
+
+**Rimedio.**
+- **Il terreno ha valli e creste** (`relief-field.ts`). I fiumi della mappa scavano le altezze delle celle come farebbe
+  l'erosione vera: le valli stanno dove scorrono i fiumi, le creste in mezzo. Il calcolo avviene in un worker.
+- **La luce lo mostra** (`shade-painter.ts`). I tasselli schiariscono i pendii verso l'alto a sinistra e scuriscono gli
+  altri, a ogni zoom. Avvicinandosi compaiono creste sempre più piccole, uguali in ogni tassello e livello.
+- **Segue le modifiche.** Alzando il terreno, la montagna nuova prende le sue valli appena finito il calcolo, e si
+  ridipingono solo i tasselli cambiati.
+- **I disegnini restano una scelta** (Style → Relief → Shown by). L'editor delle icone passa da solo a quella vista.
+- Vale per le viste Physical e Biomes, per tutti gli stili, e per i file esportati, dove è un'immagine.
+
+**Misure** (senza GPU).
+
+| | |
+| --- | --- |
+| Calcolo delle valli, in un worker: 10k / 31k celle | circa 1 / 1,8 s |
+| Lavoro della pagina quando il livello si ridisegna, 31k celle | 6–8 ms |
+| Un tassello di ombra, da lontano / da vicino | circa 10 / 6 ms |
+
+**Limiti noti.**
+- Dopo aver creato una mappa il rilievo compare con un attimo di ritardo, quello del calcolo.
+- Le mappe salvate prima aprono con il rilievo al posto dei disegnini. Le icone restano salvate.
 
 ### Misure dopo lo Step 1
 

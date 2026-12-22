@@ -680,6 +680,8 @@ reflow. **Minimising element count is the single biggest rendering lever.**
     it: paint what is cut first and what lies below it after, `under` it, as the lakes do with their ripples, or
     give what is as faint as a whole a sheet of its own (`under` in `SurfaceParams`), as the shade of the
     coastal bands has.
+- **A wheel turns evenly.** A notch of a mouse wheel is a jump, so `easeWheel` (`zoom.ts`) takes it before d3 does and
+  hands d3 small bits of it, one a frame. A trackpad pinch is even already and passes through.
 - **A zoom in flight draws nothing** (`components/zoom.ts`, option `performance.zoom`). `#mapPan`, a
   group made around `#viewbox` at run time to move it, is a compositor layer, so a pan draws nothing; a zoom scales the whole `#map` by a CSS transform, as a
   picture of the view it was last drawn for, and the map is drawn once on landing. Whatever would
@@ -724,6 +726,11 @@ reflow. **Minimising element count is the single biggest rendering lever.**
     nowhere: `tiles/countryside.ts` finds them for a tile from what the cells tell (`draw-countryside.ts`) and from
     chance that hangs on the place alone (`noiseUtils.ts`). Neighbours and levels agree only as long as nothing
     there depends on the tile that asks. Such a surface has a first level (`SurfaceParams.from`).
+  - *The hills are lit, not drawn.* In its `shaded` look the relief layer (`draw-relief.ts`) hands the land to
+    `tiles/relief-worker.ts`, which lets the rivers of the map wear valleys into the heights of the cells
+    (`tiles/relief-field.ts`): some 400 000 heights for the whole map, made once for a land and kept while the layer is
+    off. The tiles light it (`tiles/shade-painter.ts`) and add finer ridges the closer they are. The old hills show until
+    the new ones are ready, and only the tiles they changed in are painted again. Nothing of it is saved.
   - *A city is a plan made from its site.* `planCity` (`city-generator.ts`) is a pure function: from a `CitySite`
     (people, features, seed, and the roads and shores around, in meters from the middle) to wards, houses, walls,
     piers and bridges. `city-sites.ts` reads the site off the map in idle time, for the cities in view; the worker

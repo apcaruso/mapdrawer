@@ -62,7 +62,7 @@ Map data can be exported, but only a little of it can be imported back. Overview
 
 ### Can I add new relief icons?
 
-You can add and remove relief icons on the map with the Relief Editor: turn the Relief icons layer on and click on an icon, or use the bulk add and bulk remove brushes. You can also switch between the bundled icon sets. Uploading your own relief icon graphics is not supported
+You can add and remove relief icons on the map with the Relief Editor: set **Style → Relief → Shown by** to **Icons**, turn the Relief layer on and click on an icon, or use the bulk add and bulk remove brushes. You can also switch between the bundled icon sets. Uploading your own relief icon graphics is not supported
 
 ### How can I use rulers in a map?
 
