@@ -3,3 +3,5 @@ Azgaar's Fantasy Map Generator is a web application for procedurally generating,
 For deeper knowledge, consult the `docs/` directory, especially `docs/domain/glossary.md`, `docs/architecture/architecture.md` and `docs/architecture/data-model.md`.
 
 Keep comments short and to the point. Don't repeat information that is in docs. Prefer one-liners or no comments.
+
+Never credit Claude: commits carry no `Co-Authored-By` or `Claude-Session` trailer for Claude, and pull requests no "Generated with Claude Code" line.
